@@ -6,7 +6,7 @@ import { dbService } from "./src/db";
 import { TOOL_REGISTRY, OrbiterCore } from "./src/orbiter";
 import { analyzeAgentLogs } from "./src/logAnalytics";
 import { getLlmStatus, callOpenAICompatibleChat, OpenAIMessage, OpenAIToolDeclaration } from "./src/llmProvider";
-import { startTelegramBridge, getTelegramStatus } from "./src/telegramBridge";
+import { startTelegramBridge, getTelegramStatus, sendTelegramConfirmation } from "./src/telegramBridge";
 import { fetchManifest, listCachedModels, downloadWithResume } from "./src/modelLoader";
 import { localEngine } from "./src/engineManager";
 
@@ -440,14 +440,40 @@ app.get("/api/database/health", async (req, res) => {
   }
 });
 
+const SENSITIVE_TOOLS = new Set(["writeScratchpad", "compactDatabase"]);
+
 // Execute a single queued Agent Tool Call from the Task Queue panel
 app.post("/api/tools/execute", async (req, res) => {
-  const { toolName, args = {}, priority = "normal", workflowName = "Task Queue" } = req.body || {};
+  const { toolName, args = {}, priority = "normal", workflowName = "Task Queue", chatId } = req.body || {};
   if (!toolName || typeof toolName !== "string") {
     return res.status(400).json({ error: "toolName is required." });
   }
 
   const startedAt = Date.now();
+
+  // Confirmación interactivas por Telegram para herramientas sensibles
+  if (chatId && SENSITIVE_TOOLS.has(toolName)) {
+    const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+    if (token) {
+      const reason = `Ejecutar herramienta sensible '${toolName}' con argumentos: ${JSON.stringify(args ?? {})}`;
+      const approved = await sendTelegramConfirmation(token, chatId, toolName, reason);
+      if (!approved) {
+        await dbService.addAgentLog("error", `[QUEUE · ${String(priority).toUpperCase()}] '${workflowName}' denied by Telegram for '${toolName}'`, {
+          toolName,
+          durationMs: Math.max(1, Date.now() - startedAt),
+          status: "blocked",
+          context: "local",
+          source: "task_queue",
+        });
+        return res.status(403).json({
+          success: false,
+          toolName,
+          durationMs: Math.max(1, Date.now() - startedAt),
+          error: "Denegado por confirmación de Telegram",
+        });
+      }
+    }
+  }
   try {
     let result: any;
 
