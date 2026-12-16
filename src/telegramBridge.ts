@@ -97,43 +97,6 @@ export async function sendTelegramConfirmation(
   });
 }
 
-async function handleCallbackQuery(token: string, cq: any): Promise<void> {
-  const data: string = cq.data || "";
-  const chatId = cq.message?.chat?.id;
-  const callbackQueryId = cq.id;
-
-  // Quitar el reloj de carga del botón
-  await telegramApi(token, "answerCallbackQuery", { callback_query_id: callbackQueryId }).catch(() => {});
-
-  if (data.startsWith("approve:")) {
-    const confirmId = data.slice("approve:".length);
-    const pending = pendingConfirmations.get(confirmId);
-    if (pending) {
-      pending.resolve(true);
-      if (chatId && cq.message?.message_id) {
-        await telegramApi(token, "editMessageText", {
-          chat_id: chatId,
-          message_id: cq.message.message_id,
-          text: `✅ Autorizado: ${pending.toolName}`,
-        }).catch(() => {});
-      }
-    }
-  } else if (data.startsWith("deny:")) {
-    const confirmId = data.slice("deny:".length);
-    const pending = pendingConfirmations.get(confirmId);
-    if (pending) {
-      pending.resolve(false);
-      if (chatId && cq.message?.message_id) {
-        await telegramApi(token, "editMessageText", {
-          chat_id: chatId,
-          message_id: cq.message.message_id,
-          text: `❌ Denegado: ${pending.toolName}`,
-        }).catch(() => {});
-      }
-    }
-  }
-}
-
 export function startTelegramBridge(options: {
   onMessage: (chatId: number, text: string, username?: string) => Promise<string>;
   onClear?: (chatId: number) => Promise<void>;
@@ -169,18 +132,11 @@ export function startTelegramBridge(options: {
         const updates: any[] = await telegramApi(token, "getUpdates", {
           offset,
           timeout: 25,
-          allowed_updates: ["message", "callback_query"],
+          allowed_updates: ["message"],
         });
 
         for (const update of updates) {
           offset = update.update_id + 1;
-
-          const cq = update.callback_query;
-          if (cq) {
-            await handleCallbackQuery(token, cq);
-            continue;
-          }
-
           const msg = update.message;
           if (!msg?.text || !msg?.chat?.id) continue;
 
