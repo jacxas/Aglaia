@@ -819,6 +819,39 @@ app.post("/api/engine/start", async (req, res) => {
   }
 });
 
+app.post("/api/engine/autostart", async (req, res) => {
+  const { manifestUrl } = req.body || {};
+  try {
+    const manifest = await fetchManifest(manifestUrl);
+    const modelEntry = manifest.base_model;
+    if (!modelEntry?.url) {
+      return res.status(400).json({ error: "El manifest no define un 'base_model' con URL." });
+    }
+
+    const result = await downloadWithResume({
+      url: modelEntry.url,
+      filename: modelEntry.filename || path.basename(modelEntry.url),
+      expectedSha256: modelEntry.sha256 || undefined,
+    });
+
+    const baseUrl = await localEngine.start(result.filePath);
+    process.env.LLM_PROVIDER = "openai-compatible";
+    process.env.LLM_BASE_URL = baseUrl;
+    process.env.LLM_MODEL = modelEntry.filename || "local-model";
+
+    res.json({
+      ok: true,
+      baseUrl,
+      modelPath: result.filePath,
+      cached: result.cached,
+      sha256: result.sha256,
+      status: localEngine.getStatus(),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Autostart del engine local falló" });
+  }
+});
+
 app.post("/api/engine/stop", async (_req, res) => {
   await localEngine.stop();
   res.json({ ok: true, status: localEngine.getStatus() });
