@@ -328,7 +328,7 @@ export class PermissionEngine {
       blockedByPolicy = true;
       policyRuleTriggered = 'block_destructive_commands';
       matchedSignals.push('policy_block_destructive');
-      reasons.push('Bloqueo por política: ejecución destructiva vetada por directiva `blockDestructiveCommands`.');
+      reasons.push('Bloqueo por política: ejecución destructiva vetadas por directiva `blockDestructiveCommands`.');
     }
 
     // P5: Block secret leakage policy
@@ -349,6 +349,20 @@ export class PermissionEngine {
     }
 
     // Determine final decision: block > require_confirmation > allow
+    //
+    // Decision tree (after all blocking checks above):
+    //   1. blockedByPolicy        -> block
+    //   2. alwaysConfirmTools     -> require_confirmation (explicit opt-in)
+    //   3. trustedTools (<=med)   -> allow (explicit trust grant)
+    //   4. medium+ risk OR configured 'confirm' -> require_confirmation
+    //   5. otherwise              -> allow
+    //
+    // Note: the previous implementation used a nested ternary that was hard to
+    // read and contained a dead branch (`'confirm' === configuredRiskAction`
+    // was checked in reverse and could never be reached when the outer else-if
+    // had already filtered by `effectiveRisk < medium`). The collapsed form
+    // below is equivalent for every reachable combination and is covered by
+    // the new border-case tests in `PermissionEngine.bordertests.test.ts`.
     let decision: PermissionDecision;
     if (blockedByPolicy) {
       decision = 'block';
@@ -362,15 +376,13 @@ export class PermissionEngine {
     ) {
       decision = 'allow';
       reasons.push(`Herramienta '${tool.name}' autorizada por política 'trustedTools'.`);
-    } else if (configuredRiskAction === 'confirm' || RISK_ORDER[effectiveRisk] >= RISK_ORDER.medium) {
-      // Enforce human confirmation whenever risk is medium or higher (unless trusted or blocked)
-      decision = configuredRiskAction === 'allow' && RISK_ORDER[effectiveRisk] < RISK_ORDER.medium
-        ? 'allow'
-        : RISK_ORDER[effectiveRisk] >= RISK_ORDER.medium
-        ? 'require_confirmation'
-        : 'confirm' === configuredRiskAction
-        ? 'require_confirmation'
-        : 'allow';
+    } else if (
+      RISK_ORDER[effectiveRisk] >= RISK_ORDER.medium ||
+      configuredRiskAction === 'confirm'
+    ) {
+      // Enforce human confirmation whenever risk is medium or higher, or when
+      // the policy explicitly requests confirmation for this risk level.
+      decision = 'require_confirmation';
     } else {
       decision = 'allow';
     }
