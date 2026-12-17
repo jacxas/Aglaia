@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Shield, Sparkles, Terminal as TerminalIcon, Radio, Share2, HelpCircle, Activity, Loader2, AlertTriangle, Database, Brain, CheckCircle, XCircle, Plus, Trash2, Edit, Save, FileText, FolderOpen, BookOpen, Download, BarChart3, Milestone, Search, X, Minimize2 } from 'lucide-react';
+import { Shield, Sparkles, Terminal as TerminalIcon, Radio, Share2, HelpCircle, Activity, Loader2, AlertTriangle, Database, Brain, CheckCircle, XCircle, Plus, Trash2, Edit, Save, FileText, FolderOpen, BookOpen, Download, BarChart3, Milestone, Search, X, Minimize2, Mic } from 'lucide-react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine } from 'recharts';
 import VisualOrbe, { OrbeMaterial } from './components/VisualOrbe';
 import OrbiterPlayground from './components/OrbiterPlayground';
@@ -16,6 +16,7 @@ import AgentLogTimeline from './components/AgentLogTimeline';
 import TaskQueuePanel from './components/TaskQueuePanel';
 import SqliteTableBrowser from './components/SqliteTableBrowser';
 import SqliteDatabaseHealth from './components/SqliteDatabaseHealth';
+import LocalEnginePanel from './components/LocalEnginePanel';
 import { AgentLog, GroundingSource, Integration, Message, Platform } from './types';
 import { analyzeAgentLogs, isRoutineHeartbeatLog } from './logAnalytics';
 
@@ -29,7 +30,7 @@ export default function App() {
   const [vramUsage, setVramUsage] = useState<number>(53);
   const [npuUsage, setNpuUsage] = useState<number>(42);
   const [orbeMaterial, setOrbeMaterial] = useState<OrbeMaterial>('gold_liquid');
-  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'sanctuary' | 'timeline' | 'analytics'>('sanctuary');
+  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'sanctuary' | 'timeline' | 'analytics' | 'engine'>('sanctuary');
 
   // SQLite Persistent Memory & Tooling States
   const [scratchpads, setScratchpads] = useState<{ title: string; content: string; updated_at: string }[]>([]);
@@ -832,6 +833,21 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
             Analytics Dashboard
             <span className="font-mono tabular-nums text-[11px] opacity-75">({agentLogs.length})</span>
           </button>
+          <button
+            onClick={() => setActiveWorkspaceTab('engine')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              activeWorkspaceTab === 'engine'
+                ? theme === 'light'
+                  ? 'bg-white text-zinc-900 shadow-sm'
+                  : 'bg-zinc-800 text-yellow-400'
+                : theme === 'light'
+                ? 'text-zinc-600 hover:text-zinc-900'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Mic size={13} />
+            Motor Local
+          </button>
         </div>
 
         <p className={`text-xs text-center md:text-right max-w-xl font-sans ${theme === 'light' ? 'text-zinc-650' : 'text-slate-400'}`}>
@@ -856,6 +872,8 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
           onSeedSampleLogs={handleSeedSampleLogs}
           onNavigateToConsole={() => setActiveWorkspaceTab('sanctuary')}
         />
+      ) : activeWorkspaceTab === 'engine' ? (
+        <LocalEnginePanel theme={theme} />
       ) : (
       /* Main Grid Dashboard */
       <main className="max-w-7xl mx-auto p-4 md:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
