@@ -29,6 +29,19 @@ import {
   isEnabled,
   setEnabled,
 } from "./src/codeHealer";
+import {
+  getStatus as getBizHealStatus,
+  scanBusinessErrors,
+  createBusinessProposal,
+  applyBusinessProposal,
+  rollbackBusinessProposal,
+  getPendingProposals,
+  getAppliedProposals,
+  getProposal,
+  listBackups as listBusinessBackups,
+  isEnabled as isBizEnabled,
+  setEnabled as setBizEnabled,
+} from "./src/businessLogicHealer";
 
 // Activa embeddings reales + planner con LLM (caen a fallback si no hay API key)
 import "./src/orbiterKernelExtensions";
@@ -1031,6 +1044,116 @@ app.get("/api/codeheal/patches/:patchId", (req, res) => {
 
 app.get("/api/codeheal/backups", (_req, res) => {
   res.json({ backups: listBackups() });
+});
+
+// --- BUSINESS LOGIC HEALER ENDPOINTS ---
+
+app.get("/api/business-heal/status", (_req, res) => {
+  res.json({
+    enabled: isBizEnabled(),
+    ...getBizHealStatus(),
+  });
+});
+
+app.post("/api/business-heal/enable", (_req, res) => {
+  setBizEnabled(true);
+  res.json({ ok: true, enabled: true });
+});
+
+app.post("/api/business-heal/disable", (_req, res) => {
+  setBizEnabled(false);
+  res.json({ ok: true, enabled: false });
+});
+
+app.post("/api/business-heal/scan", async (_req, res) => {
+  if (!isBizEnabled()) {
+    return res.status(403).json({ error: "Business healer is disabled. Enable it first." });
+  }
+  try {
+    const patterns = await scanBusinessErrors();
+    res.json({ patterns, count: patterns.length, status: getBizHealStatus() });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Business error scan failed" });
+  }
+});
+
+app.post("/api/business-heal/propose", async (req, res) => {
+  if (!isBizEnabled()) {
+    return res.status(403).json({ error: "Business healer is disabled. Enable it first." });
+  }
+  const { patternId, chatId } = req.body || {};
+  if (!patternId) {
+    return res.status(400).json({ error: "patternId is required." });
+  }
+  try {
+    const result = await createBusinessProposal(patternId, chatId);
+    if (result.error) {
+      return res.status(400).json({ error: result.error });
+    }
+    if (!result.proposal) {
+      return res.status(404).json({ error: "Proposal could not be created." });
+    }
+    res.json({
+      proposal: result.proposal,
+      requiresConfirmation: result.requiresConfirmation,
+      status: getBizHealStatus(),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Business proposal failed" });
+  }
+});
+
+app.post("/api/business-heal/apply", async (req, res) => {
+  if (!isBizEnabled()) {
+    return res.status(403).json({ error: "Business healer is disabled. Enable it first." });
+  }
+  const { proposalId, chatId } = req.body || {};
+  if (!proposalId) {
+    return res.status(400).json({ error: "proposalId is required." });
+  }
+  try {
+    const result = await applyBusinessProposal(proposalId, chatId);
+    res.json({ ...result, status: getBizHealStatus() });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Business proposal application failed" });
+  }
+});
+
+app.post("/api/business-heal/rollback", async (req, res) => {
+  if (!isBizEnabled()) {
+    return res.status(403).json({ error: "Business healer is disabled. Enable it first." });
+  }
+  const { proposalId } = req.body || {};
+  if (!proposalId) {
+    return res.status(400).json({ error: "proposalId is required." });
+  }
+  try {
+    const result = await rollbackBusinessProposal(proposalId);
+    res.json({ ...result, status: getBizHealStatus() });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Business rollback failed" });
+  }
+});
+
+app.get("/api/business-heal/proposals/pending", (_req, res) => {
+  res.json({ proposals: getPendingProposals() });
+});
+
+app.get("/api/business-heal/proposals/applied", (_req, res) => {
+  res.json({ proposals: getAppliedProposals() });
+});
+
+app.get("/api/business-heal/proposals/:proposalId", (req, res) => {
+  const { proposalId } = req.params;
+  const proposal = getProposal(proposalId);
+  if (!proposal) {
+    return res.status(404).json({ error: `Proposal '${proposalId}' not found.` });
+  }
+  res.json({ proposal });
+});
+
+app.get("/api/business-heal/backups", (_req, res) => {
+  res.json({ backups: listBusinessBackups() });
 });
 
 // LLM Chat endpoint with persistent SQLite memory, Google Search Grounding & Tool-Calling Loop
