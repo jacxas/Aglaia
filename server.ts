@@ -16,6 +16,19 @@ import {
   executeAllAutoApply,
   getAvailableActions,
 } from "./src/autoHeal";
+import {
+  getStatus as getCodeHealStatus,
+  scanCodebase,
+  createPatch,
+  applyPatch,
+  rollbackPatch,
+  getPendingPatches,
+  getAppliedPatches,
+  getPatch,
+  listBackups,
+  isEnabled,
+  setEnabled,
+} from "./src/codeHealer";
 
 // Activa embeddings reales + planner con LLM (caen a fallback si no hay API key)
 import "./src/orbiterKernelExtensions";
@@ -908,6 +921,116 @@ app.post("/api/autoheal/execute", async (req, res) => {
   } catch (err: any) {
     res.status(500).json({ error: err?.message || "Auto-heal execution failed" });
   }
+});
+
+// --- CODE HEALER ENDPOINTS ---
+
+app.get("/api/codeheal/status", (_req, res) => {
+  res.json({
+    enabled: isEnabled(),
+    ...getCodeHealStatus(),
+  });
+});
+
+app.post("/api/codeheal/enable", (_req, res) => {
+  setEnabled(true);
+  res.json({ ok: true, enabled: true });
+});
+
+app.post("/api/codeheal/disable", (_req, res) => {
+  setEnabled(false);
+  res.json({ ok: true, enabled: false });
+});
+
+app.post("/api/codeheal/scan", async (_req, res) => {
+  if (!isEnabled()) {
+    return res.status(403).json({ error: "Code healer is disabled. Enable it first." });
+  }
+  try {
+    const issues = await scanCodebase();
+    res.json({ issues, count: issues.length, status: getCodeHealStatus() });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Code scan failed" });
+  }
+});
+
+app.post("/api/codeheal/propose", async (req, res) => {
+  if (!isEnabled()) {
+    return res.status(403).json({ error: "Code healer is disabled. Enable it first." });
+  }
+  const { issueId, chatId } = req.body || {};
+  if (!issueId) {
+    return res.status(400).json({ error: "issueId is required." });
+  }
+  try {
+    const result = await createPatch(issueId, chatId);
+    if (result.error) {
+      return res.status(400).json({ error: result.error });
+    }
+    if (!result.patch) {
+      return res.status(404).json({ error: "Patch could not be created." });
+    }
+    res.json({
+      patch: result.patch,
+      requiresConfirmation: result.requiresConfirmation,
+      status: getCodeHealStatus(),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Patch proposal failed" });
+  }
+});
+
+app.post("/api/codeheal/apply", async (req, res) => {
+  if (!isEnabled()) {
+    return res.status(403).json({ error: "Code healer is disabled. Enable it first." });
+  }
+  const { patchId, chatId } = req.body || {};
+  if (!patchId) {
+    return res.status(400).json({ error: "patchId is required." });
+  }
+  try {
+    const result = await applyPatch(patchId, chatId);
+    res.json({ ...result, status: getCodeHealStatus() });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Patch application failed" });
+  }
+});
+
+app.post("/api/codeheal/rollback", async (req, res) => {
+  if (!isEnabled()) {
+    return res.status(403).json({ error: "Code healer is disabled. Enable it first." });
+  }
+  const { patchId } = req.body || {};
+  if (!patchId) {
+    return res.status(400).json({ error: "patchId is required." });
+  }
+  try {
+    const result = await rollbackPatch(patchId);
+    res.json({ ...result, status: getCodeHealStatus() });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Rollback failed" });
+  }
+});
+
+app.get("/api/codeheal/patches/pending", (_req, res) => {
+  res.json({ patches: getPendingPatches() });
+});
+
+app.get("/api/codeheal/patches/applied", (_req, res) => {
+  res.json({ patches: getAppliedPatches() });
+});
+
+app.get("/api/codeheal/patches/:patchId", (req, res) => {
+  const { patchId } = req.params;
+  const patch = getPatch(patchId);
+  if (!patch) {
+    return res.status(404).json({ error: `Patch '${patchId}' not found.` });
+  }
+  res.json({ patch });
+});
+
+app.get("/api/codeheal/backups", (_req, res) => {
+  res.json({ backups: listBackups() });
 });
 
 // LLM Chat endpoint with persistent SQLite memory, Google Search Grounding & Tool-Calling Loop
