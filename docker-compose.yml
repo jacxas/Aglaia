@@ -1,0 +1,43 @@
+# Docker Compose para Aglaia — despliegue local autónomo
+# Requiere: colocar el binario de llama-server (de ggml-org/llama.cpp) en ./bin/
+# Ejemplo: ./bin/llama-server (Linux) o ./bin/llama-server.exe (Windows, vía Docker Desktop)
+
+services:
+  aglaia:
+    build: .
+    container_name: aglaia
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./bin:/app/bin:ro          # Binario llama-server (solo lectura)
+      - ./models:/app/models       # Modelos GGUF descargados (persistente)
+      - ./claws_data.db:/app/claws_data.db:rw  # SQLite persistente (opcional)
+      - ./logs:/app/logs:rw        # Logs (opcional)
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+      - LOCAL_ENGINE_PORT=8080
+      - LOCAL_ENGINE_BIN=llama-server
+      - LOCAL_ENGINE_CTX=4096
+      - MODELS_DIR=/app/models
+      - LLM_PROVIDER=openai-compatible
+      - LLM_BASE_URL=http://127.0.0.1:8080/v1
+      - LLM_API_KEY=not-needed
+      - LLM_MODEL=local-model
+    # healthcheck para saber cuándo llama-server y Aglaia están listos
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    # No expuesto por defecto: solo localhost
+    networks:
+      - aglaia-net
+
+networks:
+  aglaia-net:
+    driver: bridge
