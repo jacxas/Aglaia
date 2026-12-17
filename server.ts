@@ -10,6 +10,11 @@ import { startTelegramBridge, getTelegramStatus, sendTelegramConfirmation } from
 import { fetchManifest, listCachedModels, downloadWithResume } from "./src/modelLoader";
 import { localEngine } from "./src/engineManager";
 
+// Activa embeddings reales + planner con LLM (caen a fallback si no hay API key)
+import "./src/orbiterKernelExtensions";
+import { patchDesktopAgentWithRealHandlers } from "./src/desktopHandlers";
+import { DesktopAgent } from "./src/orbiter_kernel";
+
 dotenv.config();
 
 const app = express();
@@ -1315,6 +1320,15 @@ async function bootstrap() {
         return replyText;
       },
     });
+
+    // Activar handlers reales de escritorio (opt-in vía AGLAIA_REAL_HANDLERS=1)
+    const desktopAgent = new DesktopAgent();
+    if (process.env.AGLAIA_REAL_HANDLERS === "1") {
+      const { patched, skipped } = patchDesktopAgentWithRealHandlers(desktopAgent);
+      console.log(
+        `[desktop] handlers reales activados: patched=${patched.join(", ") || "—"} skipped=${skipped.join(", ") || "—"}`
+      );
+    }
   });
 }
 
