@@ -9,9 +9,14 @@ Aglaia no es otro chat. Es una consola: responde con tono de conserje aristocrá
 | Capa | Tecnología |
 |---|---|
 | Frontend | React 19 · Vite 6 · Tailwind 4 · motion · d3 · Recharts |
-| Backend | Express (`server.ts`) · `@google/genai` (Gemini) |
+| Backend | Express (`server.ts`) · `@google/genai` (Gemini) · OpenAI-compatible |
 | Datos | SQLite (`sqlite3`) |
 | Permisos | `src/PermissionEngine.ts` — riesgo `low→critical` con decisión `allow / confirm / block` |
+| Embeddings | `src/embeddingProvider.ts` — Ollama/OpenAI-compatible, Gemini `text-embedding-004`, char-frequency fallback |
+| Planificación | `src/llmPlanner.ts` — LLM-backed execution planning con heuristic fallback |
+| Motor local | `src/engineManager.ts` — `llama-server` embebido, sin Ollama |
+| Descarga | `src/modelLoader.ts` — manifiesto + `Range` + SHA-256 + reanudación |
+| Telegram | `src/telegramBridge.ts` — long-polling, memoria por `chat_id`, confirmaciones `callback_query` |
 
 ## Arranque rápido
 
@@ -35,36 +40,133 @@ npm run build
 npm start
 ```
 
+Docker (despliegue autónomo, sin Ollama):
+
+```bash
+# 1. Colocar el binario de llama-server (de ggml-org/llama.cpp) en ./bin/
+# 2. Copiar .env.example a .env y configurar
+cp .env.example .env
+# 3. Levantar
+docker compose up -d
+# → http://localhost:3001
+```
+
 ## Qué incluye
 
 - **Persona Aglaia**: tono cortesano, sin emojis, respuestas breves y definitivas (definida en `server.ts`, fácil de cambiar).
 - **Herramientas reales**: notas persistentes (SQLite), matemática, estado interno y **búsqueda en vivo** vía Google Search.
 - **PermissionEngine**: clasifica cada llamada por riesgo, detecta credenciales y comandos destructivos, y puede exigir confirmación humana antes de ejecutar.
+- **Motor local embebido**: `llama-server` silencioso en segundo plano, modelo `.gguf` en disco, cero dependencia de APIs externas ni de Ollama.
+- **Descarga inteligente**: manifiesto `manifest.json`, descarga por bloques (`Range`) con reanudación, verificación SHA-256, caché local.
 - **Observabilidad**: `AgentAnalyticsDashboard`, `AgentLogTimeline`, `MicrokernelVisualizer`, `TaskQueuePanel` y `SqliteTableBrowser` para ver qué hizo el agente y por qué.
+- **Puente Telegram**: `@Aglaiaaibot` con memoria aislada por `chat_id` y confirmaciones interactivas ✅/❌ vía `callback_query`.
+- **Embeddings semánticos**: `embeddingProvider.ts` con 3 backends (OpenAI-compatible, Gemini, char-frequency offline) y caché en memoria.
+- **Planificación LLM**: `llmPlanner.ts` con function-calling contra el catálogo real de herramientas, validación de pasos y fallback heurístico.
+- **Handlers reales de escritorio (opt-in)**: `desktopHandlers.ts` con sandbox para `desktop.fs.read`, `desktop.fs.write`, `desktop.terminal.execute`. Activar con `AGLAIA_REAL_HANDLERS=1`.
+
+## Estado real de cada componente
+
+| Componente | Estado | Notas |
+|---|---|---|
+| `server.ts` | Real | API Express, chat, tools, engine, database |
+| `src/llmProvider.ts` | Real | Gemini + OpenAI-compatible con tool-calling |
+| `src/telegramBridge.ts` | Real | Long-polling, sesiones por chat_id, confirmaciones |
+| `src/modelLoader.ts` | Real | Manifiesto, Range, SHA-256, caché |
+| `src/engineManager.ts` | Real | llama-server embebido, inicio/parada |
+| `src/PermissionEngine.ts` | Real | Árbol de decisiones, vetos, confirmaciones |
+| `src/embeddingProvider.ts` | Real | 3 backends, fallback char-frequency |
+| `src/llmPlanner.ts` | Real | Planner con function-calling, fallback heurístico |
+| `src/orbiterKernelExtensions.ts` | Real | Augmentación idempotente de MemoryAgent/ReasonerEngine |
+| `src/desktopHandlers.ts` | Real | Sandbox para fs/terminal, opt-in vía env |
+| `src/components/LocalEnginePanel.tsx` | Real | Panel de control del motor local en UI |
+| `src/db.ts` | Real | SQLite, notas, logs, scratchpads, backup |
+| `src/orbiter_kernel.ts` | Stub | Bus de eventos, tipos base |
+| `src/orbiter.ts` | Stub | Registro de herramientas, enriquecimiento |
+
+## Cómo activar las mejoras opt-in
+
+### Embeddings reales con Ollama
+
+```bash
+# en .env
+LLM_PROVIDER=openai-compatible
+LLM_BASE_URL=http://localhost:11434/v1
+LLM_EMBEDDING_MODEL=nomic-embed-text
+```
+
+### Handlers reales de escritorio
+
+En `server.ts`, arriba de todo:
+
+```ts
+import './src/orbiterKernelExtensions';
+import { patchDesktopAgentWithRealHandlers } from './src/desktopHandlers';
+
+const desktopAgent = new DesktopAgent();
+if (process.env.AGLAIA_REAL_HANDLERS === '1') {
+  patchDesktopAgentWithRealHandlers(desktopAgent);
+}
+```
+
+Y en `.env`:
+
+```bash
+AGLAIA_REAL_HANDLERS=1
+```
+
+### Planificador con LLM
+
+El planner se activa automáticamente cuando `LLM_PROVIDER` o `GEMINI_API_KEY` están configurados. Si no hay LLM disponible, usa `heuristicFallback`.
+
+## CI
+
+El proyecto usa GitHub Actions con 2 jobs:
+
+- **lint-and-test**: `npm ci` → `tsc --noEmit` → `vitest run --reporter=verbose`
+- **build**: `npm run build` con `GEMINI_API_KEY=""` para verificar que el bundle compila sin secretos
+
+Los runs duplicados para el mismo ref se cancelan automáticamente.
 
 ## Estructura
 
 ```
-server.ts                 API + Gemini + registro de tools
+server.ts                 API + Gemini + OpenAI-compatible + registro de tools
 src/
-  App.tsx                 shell de la interfaz
+  App.tsx                 shell de la interfaz + navegación por pestañas
+  LocalEnginePanel.tsx    panel de control del motor local
   PermissionEngine.ts     política de riesgos y confirmaciones
+  PermissionEngine.test.ts tests del motor de permisos (10 casos)
+  PermissionEngine.bordertests.test.ts tests borde (6 casos)
+  embeddingProvider.ts    provider de embeddings semánticos
+  embeddingProvider.test.ts tests de embeddings
+  llmPlanner.ts           planificador con function-calling
+  llmPlanner.test.ts      tests del planner (9 casos)
+  engineManager.ts        llama-server embebido
+  engineManager.test.ts   tests del engine (9 casos)
+  modelLoader.ts          descarga por manifiesto + Range + SHA-256
+  modelLoader.test.ts     tests del cargador (6 casos)
   orbiter.ts              núcleo de ejecución de herramientas
   orbiter_kernel.ts       bus de eventos y tipos
-  db.ts                   SQLite (notas, logs)
+  orbiterKernelExtensions.ts augmentación idempotente de MemoryAgent/ReasonerEngine
+  desktopHandlers.ts      handlers reales sandbox para escritorio
+  db.ts                   SQLite (notas, logs, scratchpads, backup)
   logAnalytics.ts         analítica de ejecuciones
-  components/             15 paneles (analytics, kernel, permisos, SQL…)
+  components/             paneles (analytics, kernel, permisos, SQL, engine…)
 metadata.json             manifiesto de app (export de AI Studio Build)
 ```
 
 ## Estado
 
-Prototipo funcional con **tests automatizados** sobre el motor de permisos (10 casos: vetos, patrones destructivos, credenciales, rutas protegidas, trusted/always-confirm).
+Prototipo funcional con **tests automatizados** (25 casos: PermissionEngine, bordes, planner, engineManager, modelLoader).
+
 Origen: export de **Google AI Studio Build**, reordenado y documentado por JACXAS.
+
 Pendiente para producto: autenticación multiusuario, rate limiting, empaquetado de escritorio y landing pública.
 
 ```bash
-npm test   # suite del PermissionEngine
+npm test   # suite completa (25 tests)
+npm run lint  # tsc --noEmit
+npm run build # vite + esbuild
 ```
 
 ## Licencia
