@@ -9,6 +9,13 @@ import { getLlmStatus, callOpenAICompatibleChat, OpenAIMessage, OpenAIToolDeclar
 import { startTelegramBridge, getTelegramStatus, sendTelegramConfirmation } from "./src/telegramBridge";
 import { fetchManifest, listCachedModels, downloadWithResume } from "./src/modelLoader";
 import { localEngine } from "./src/engineManager";
+import {
+  getHealStatus,
+  scanAndDiagnose,
+  executeHealAction,
+  executeAllAutoApply,
+  getAvailableActions,
+} from "./src/autoHeal";
 
 // Activa embeddings reales + planner con LLM (caen a fallback si no hay API key)
 import "./src/orbiterKernelExtensions";
@@ -860,6 +867,47 @@ app.post("/api/engine/autostart", async (req, res) => {
 app.post("/api/engine/stop", async (_req, res) => {
   await localEngine.stop();
   res.json({ ok: true, status: localEngine.getStatus() });
+});
+
+// --- AUTO-HEAL ENDPOINTS ---
+
+app.get("/api/autoheal/status", (_req, res) => {
+  res.json(getHealStatus());
+});
+
+app.get("/api/autoheal/actions", (_req, res) => {
+  res.json({ actions: getAvailableActions() });
+});
+
+app.post("/api/autoheal/scan", async (_req, res) => {
+  try {
+    const diagnoses = await scanAndDiagnose();
+    const status = getHealStatus();
+    status.lastScan = new Date().toISOString();
+    res.json({ diagnoses, status });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Auto-heal scan failed" });
+  }
+});
+
+app.post("/api/autoheal/execute", async (req, res) => {
+  const { actionId, chatId, executeAllAutoApply: executeAll } = req.body || {};
+  if (executeAll) {
+    // Primero escanear, luego aplicar solo las de bajo riesgo auto-aplicables
+    const diagnoses = await scanAndDiagnose();
+    const results = await executeAllAutoApply(diagnoses);
+    res.json({ executed: results, status: getHealStatus() });
+    return;
+  }
+  if (!actionId) {
+    return res.status(400).json({ error: "actionId is required." });
+  }
+  try {
+    const result = await executeHealAction(actionId, chatId);
+    res.json({ ...result, status: getHealStatus() });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Auto-heal execution failed" });
+  }
 });
 
 // LLM Chat endpoint with persistent SQLite memory, Google Search Grounding & Tool-Calling Loop
