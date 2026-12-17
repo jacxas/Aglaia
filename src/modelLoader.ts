@@ -4,6 +4,7 @@ import crypto from "crypto";
 
 export interface ModelAdapterEntry {
   url: string;
+  filename?: string;
   sha256?: string;
   sizeBytes?: number;
   description?: string;
