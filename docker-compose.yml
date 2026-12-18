@@ -8,7 +8,7 @@ services:
     container_name: aglaia
     restart: unless-stopped
     ports:
-      - "3001:3001"
+      - "127.0.0.1:3001:3001"
     volumes:
       - ./bin:/app/bin:ro          # Binario llama-server (solo lectura)
       - ./models:/app/models       # Modelos GGUF descargados (persistente)

@@ -52,7 +52,13 @@ export async function fetchManifest(manifestUrl?: string): Promise<ModelManifest
   }
 
   const headers: Record<string, string> = {};
-  if (process.env.HF_TOKEN && url.includes("huggingface.co")) {
+  let manifestHostname: string;
+  try {
+    manifestHostname = new URL(url).hostname;
+  } catch {
+    throw new Error(`URL inválida para manifest: ${url}`);
+  }
+  if (process.env.HF_TOKEN && manifestHostname.endsWith("huggingface.co")) {
     headers["Authorization"] = `Bearer ${process.env.HF_TOKEN}`;
   }
 
@@ -80,6 +86,7 @@ export async function downloadWithResume(params: {
   filename: string;
   expectedSha256?: string;
   chunkSizeBytes?: number;
+  maxSizeBytes?: number; // límite de seguridad: 10 GB por defecto
   onProgress?: (p: DownloadProgress) => void;
 }): Promise<{ filePath: string; cached: boolean; sha256: string }> {
   const {
@@ -87,6 +94,7 @@ export async function downloadWithResume(params: {
     filename,
     expectedSha256,
     chunkSizeBytes = 1024 * 1024, // 1 MB chunks
+    maxSizeBytes = 10 * 1024 * 1024 * 1024, // 10 GB límite por defecto
     onProgress,
   } = params;
 
@@ -111,8 +119,15 @@ export async function downloadWithResume(params: {
     fs.unlinkSync(destPath);
   }
 
+  let downloadHostname: string;
+  try {
+    downloadHostname = new URL(url).hostname;
+  } catch {
+    throw new Error(`URL inválida para descarga: ${url}`);
+  }
+
   const authHeaders: Record<string, string> = {};
-  if (process.env.HF_TOKEN && url.includes("huggingface.co")) {
+  if (process.env.HF_TOKEN && downloadHostname.endsWith("huggingface.co")) {
     authHeaders["Authorization"] = `Bearer ${process.env.HF_TOKEN}`;
   }
 
@@ -126,6 +141,12 @@ export async function downloadWithResume(params: {
     supportsRange = headRes.headers.get("accept-ranges") === "bytes";
   } catch {
     // Fallback to single-stream GET if HEAD fails
+  }
+
+  if (totalBytes !== null && totalBytes > maxSizeBytes) {
+    throw new Error(
+      `El archivo excede el tamaño máximo permitido (${(maxSizeBytes / 1024 / 1024 / 1024).toFixed(1)} GB): ${(totalBytes / 1024 / 1024 / 1024).toFixed(2)} GB`
+    );
   }
 
   let downloadedBytes = fs.existsSync(partPath) ? fs.statSync(partPath).size : 0;
