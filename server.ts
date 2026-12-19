@@ -2,6 +2,7 @@ import express from "express";
 import path from "path";
 import dotenv from "dotenv";
 import { createAuthStore, createAuthMiddleware, createLoginHandler, createCheckHandler } from "./src/auth";
+import { registerWebTools, guardToolCall, kernelRecordOutcome, kernelStatus, redactSecretsText, redactFullPipeline } from "./src/kernel/guard";
 import { GoogleGenAI, Type, FunctionDeclaration } from "@google/genai";
 import { dbService } from "./src/db";
 import { TOOL_REGISTRY, OrbiterCore } from "./src/orbiter";
@@ -74,6 +75,26 @@ if (AGLAIA_API_KEY) {
 } else {
   console.log("⚠️  AGLAIA_API_KEY no definida: modo local, /api/** SIN autenticación. Definila antes de exponer el puerto.");
 }
+
+// --- KERNEL PORT (AGLAIA OS Tauri jun-2026 → web): manifiestos + guard de herramientas ---
+// Toda tool de /api/chat y /api/tools/execute pasa por Policy → Trust/Permission → Redaction.
+registerWebTools([
+  { id: "getSystemInfo", name: "getSystemInfo", description: "Info del sistema del host.", capabilities: ["read"], maxSensitivity: "INTERNAL", risk: "low" },
+  { id: "getEleganceWisdom", name: "getEleganceWisdom", description: "Citas de sabiduría de estilo.", capabilities: ["read"], maxSensitivity: "PUBLIC", risk: "low" },
+  { id: "calculateExpression", name: "calculateExpression", description: "Evalúa expresiones matemáticas.", capabilities: ["read"], maxSensitivity: "INTERNAL", risk: "low" },
+  { id: "writeScratchpad", name: "writeScratchpad", description: "Escribe una nota persistente.", capabilities: ["write"], maxSensitivity: "PRIVATE", risk: "medium" },
+  { id: "readScratchpad", name: "readScratchpad", description: "Lee una nota persistente.", capabilities: ["read"], maxSensitivity: "PRIVATE", risk: "low" },
+  { id: "listScratchpads", name: "listScratchpads", description: "Lista las notas guardadas.", capabilities: ["read"], maxSensitivity: "INTERNAL", risk: "low" },
+  { id: "compactDatabase", name: "compactDatabase", description: "Compacta/vacía la base SQLite.", capabilities: ["write"], maxSensitivity: "PRIVATE", risk: "high" },
+  { id: "listDirectory", name: "listDirectory", description: "Lista un directorio del workspace.", capabilities: ["read"], maxSensitivity: "PRIVATE", risk: "low" },
+  { id: "readTextFile", name: "readTextFile", description: "Lee un archivo de texto.", capabilities: ["read"], maxSensitivity: "PRIVATE", risk: "low" },
+  { id: "writeTextFile", name: "writeTextFile", description: "Escribe un archivo de texto.", capabilities: ["write"], maxSensitivity: "SECRET", risk: "medium" },
+  { id: "runLocalCommand", name: "runLocalCommand", description: "Ejecuta un comando local con sandbox.", capabilities: ["execute"], maxSensitivity: "SECRET", risk: "high" },
+  { id: "desktop.fs.read", name: "desktop.fs.read", description: "Lee un archivo (kernel desktop).", capabilities: ["read"], maxSensitivity: "PRIVATE", risk: "low" },
+  { id: "desktop.fs.write", name: "desktop.fs.write", description: "Escribe un archivo (kernel desktop).", capabilities: ["write"], maxSensitivity: "SECRET", risk: "medium" },
+  { id: "desktop.terminal.execute", name: "desktop.terminal.execute", description: "Ejecuta un comando (kernel desktop, sandbox).", capabilities: ["execute"], maxSensitivity: "SECRET", risk: "high" },
+]);
+console.log("🛡️ Kernel portado activo: Policy → Trust/Permission → Redaction sobre tools (Audit Ledger con hash-chain).");
 
 // Initialize server-side Gemini client lazily to avoid startup crashes if key is missing
 let aiInstance: GoogleGenAI | null = null;
@@ -196,7 +217,7 @@ const getSystemInfo = async () => {
     os: os === 'win32' ? 'Windows' : os === 'darwin' ? 'macOS' : 'Linux / Cloud Run Container',
     nodeVersion: process.version,
     memoryHeapUsed: `${freeMem}MB / ${totalMem}MB`,
-    database: "SQLite 3 (claws_data.db)",
+    database: "SQLite 3 (aglaia_data.db)",
     scratchpadCount: scratchpads.length,
     activeLogsCount: logsCount,
     vramAllocated: "6.36GB (53%)",
@@ -509,6 +530,17 @@ app.post("/api/tools/execute", async (req, res) => {
 
   const startedAt = Date.now();
 
+  // ─── KERNEL GUARD: Policy → Trust/Permission → (Redaction in-place de args) ───
+  const kernelGate = await guardToolCall(toolName, args, { source: "task_queue" });
+  if (!kernelGate.allowed) {
+    return res.status(403).json({
+      success: false,
+      toolName,
+      durationMs: Math.max(1, Date.now() - startedAt),
+      error: `🛡️ Kernel bloqueó '${toolName}': ${kernelGate.reason}`,
+    });
+  }
+
   // Confirmación interactivas por Telegram para herramientas sensibles
   if (chatId && SENSITIVE_TOOLS.has(toolName)) {
     const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
@@ -812,6 +844,14 @@ app.post("/api/orbiter/simulate-step", async (req, res) => {
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/kernel/status", async (_req, res) => {
+  try {
+    res.json(await kernelStatus());
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Kernel status failed" });
   }
 });
 
@@ -1198,17 +1238,31 @@ app.post("/api/chat", async (req, res) => {
       source: 'chat'
     });
 
-    // Map history to contents
+    // Map history to contents — con redacción de secretos (Redaction Engine del kernel)
     const contents: any[] = [];
+    let outboundRedactions = 0;
     if (history && Array.isArray(history)) {
       history.forEach((h: any) => {
+        const r = redactSecretsText(String(h.text ?? ""));
+        outboundRedactions += r.redactions;
         contents.push({
           role: h.sender === "user" ? "user" : "model",
-          parts: [{ text: h.text }],
+          parts: [{ text: r.output }],
         });
       });
     }
-    contents.push({ role: "user", parts: [{ text: message }] });
+    const redactedMessage = redactSecretsText(String(message ?? ""));
+    outboundRedactions += redactedMessage.redactions;
+    // Con búsqueda web activa, además aplica el pipeline completo (paths, nombres, código).
+    const outboundMessage = useGoogleSearch
+      ? redactFullPipeline(redactedMessage.output).output
+      : redactedMessage.output;
+    contents.push({ role: "user", parts: [{ text: outboundMessage }] });
+    if (outboundRedactions > 0) {
+      await dbService.addAgentLog("planner", `🛡️ [KERNEL] Redaction aplicada al turn: ${outboundRedactions} secreto(s) eliminado(s) antes del oráculo.`, {
+        toolName: "RedactionEngine", status: "success", source: "kernel_guard",
+      });
+    }
 
     const localDeclarations = [
       getSystemInfoDeclaration,
@@ -1239,10 +1293,10 @@ app.post("/api/chat", async (req, res) => {
         ...(Array.isArray(history)
           ? history.map((h: any) => ({
               role: (h.sender === "user" ? "user" : "assistant") as "user" | "assistant",
-              content: String(h.text || ""),
+              content: redactSecretsText(String(h.text || "")).output,
             }))
           : []),
-        { role: "user", content: message },
+        { role: "user", content: outboundMessage },
       ];
 
       const openAITools: OpenAIToolDeclaration[] = localDeclarations.map((decl) => ({
@@ -1409,52 +1463,63 @@ app.post("/api/chat", async (req, res) => {
             timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
           });
 
-          const toolStartedAt = Date.now();
-          try {
-            if (name === "getSystemInfo") {
-              result = await getSystemInfo();
-            } else if (name === "getEleganceWisdom") {
-              result = getEleganceWisdom();
-            } else if (name === "calculateExpression") {
-              result = calculateExpression(args.expression as string);
-            } else if (name === "writeScratchpad") {
-              result = await writeScratchpad(args.title as string, args.content as string);
-            } else if (name === "readScratchpad") {
-              result = await readScratchpad(args.title as string);
-            } else if (name === "listScratchpads") {
-              result = await listScratchpads();
-            } else {
-              result = { error: "Unknown tool name." };
-            }
+          // ─── KERNEL GUARD: Policy → Trust/Permission → (Redaction in-place de args) ───
+          const gate = await guardToolCall(name, args, { source: "chat_tool" });
 
-            const toolDurationMs = Math.max(1, Date.now() - toolStartedAt);
-            const hasResultError = Boolean(result && typeof result === 'object' && 'error' in result);
-            await dbService.addAgentLog(
-              hasResultError ? 'error' : 'info',
-              `Tool '${name}' ${hasResultError ? 'failed' : 'returned'} (${toolDurationMs}ms): ${JSON.stringify(result)}`,
-              {
-                toolName: name,
-                durationMs: toolDurationMs,
-                status: hasResultError ? 'error' : 'success',
-                context: 'local',
-                source: 'chat_tool'
-              }
-            );
-            steps[steps.length - 1].status = hasResultError ? "error" : "success";
-            steps[steps.length - 1].result = result;
-
-          } catch (toolErr: any) {
-            const toolDurationMs = Math.max(1, Date.now() - toolStartedAt);
-            result = { error: toolErr.message || "Execution error" };
-            await dbService.addAgentLog('error', `Tool '${name}' failed (${toolDurationMs}ms): ${result.error}`, {
-              toolName: name,
-              durationMs: toolDurationMs,
-              status: 'error',
-              context: 'local',
-              source: 'chat_tool'
-            });
+          if (!gate.allowed) {
+            result = { error: `🛡️ Kernel bloqueó '${name}': ${gate.reason}` };
             steps[steps.length - 1].status = "error";
             steps[steps.length - 1].result = result;
+          } else {
+            const toolStartedAt = Date.now();
+            try {
+              if (name === "getSystemInfo") {
+                result = await getSystemInfo();
+              } else if (name === "getEleganceWisdom") {
+                result = getEleganceWisdom();
+              } else if (name === "calculateExpression") {
+                result = calculateExpression(args.expression as string);
+              } else if (name === "writeScratchpad") {
+                result = await writeScratchpad(args.title as string, args.content as string);
+              } else if (name === "readScratchpad") {
+                result = await readScratchpad(args.title as string);
+              } else if (name === "listScratchpads") {
+                result = await listScratchpads();
+              } else {
+                result = { error: "Unknown tool name." };
+              }
+
+              const toolDurationMs = Math.max(1, Date.now() - toolStartedAt);
+              const hasResultError = Boolean(result && typeof result === 'object' && 'error' in result);
+              await kernelRecordOutcome(name, !hasResultError, toolDurationMs);
+              await dbService.addAgentLog(
+                hasResultError ? 'error' : 'info',
+                `Tool '${name}' ${hasResultError ? 'failed' : 'returned'} (${toolDurationMs}ms): ${JSON.stringify(result)}`,
+                {
+                  toolName: name,
+                  durationMs: toolDurationMs,
+                  status: hasResultError ? 'error' : 'success',
+                  context: 'local',
+                  source: 'chat_tool'
+                }
+              );
+              steps[steps.length - 1].status = hasResultError ? "error" : "success";
+              steps[steps.length - 1].result = result;
+
+            } catch (toolErr: any) {
+              const toolDurationMs = Math.max(1, Date.now() - toolStartedAt);
+              result = { error: toolErr.message || "Execution error" };
+              await kernelRecordOutcome(name, false, toolDurationMs);
+              await dbService.addAgentLog('error', `Tool '${name}' failed (${toolDurationMs}ms): ${result.error}`, {
+                toolName: name,
+                durationMs: toolDurationMs,
+                status: 'error',
+                context: 'local',
+                source: 'chat_tool'
+              });
+              steps[steps.length - 1].status = "error";
+              steps[steps.length - 1].result = result;
+            }
           }
 
           functionResponses.push({
@@ -1598,7 +1663,7 @@ async function bootstrap() {
   }
 
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`🦞 Claws backend ready and running at http://localhost:${PORT}`);
+    console.log(`🦞 Aglaia backend ready and running at http://localhost:${PORT}`);
     const telegramSessions = new Map<number, Array<{ sender: "user" | "assistant"; text: string }>>();
     startTelegramBridge({
       getStatusText: () => {
