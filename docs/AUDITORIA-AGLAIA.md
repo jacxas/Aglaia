@@ -308,6 +308,8 @@ toolCall → PolicyEngine.classify(args) → PolicyEngine.evaluate(sens vs capac
 
 **Bug del kernel original encontrado por los tests:** el array de etiquetas del clasificador tenía 4 entradas para 6 patrones (un `sk_live_` reportaba "AWS Secret Key"). Corregido en el port.
 
+**Segunda ola del port (commit `88c683f`):** `mission-compiler` + `capability-graph` también portados. `registerWebTools` registra nodos del grafo; `POST /api/kernel/mission/compile` (dry-run) y `GET /api/kernel/mission/graph` expuestos. En vivo: goal "writeScratchpad" → manifiesto válido (trust 87, rollback disponible), "runLocalCommand" → destructiva con `trustRequired: confirm`, goal inválido → error explícito. El linaje del kernel Tauri está ahora completo en la web salvo `planner` (reemplazado por el LLM real) y `tauri-bridge` (reemplazado por handlers Node).
+
 ### Para el objetivo "reutilizar con otra IA"
 El backend **ya está listo**: `LLM_PROVIDER=openai-compatible LLM_BASE_URL=http://localhost:11434/v1 LLM_MODEL=...` (o Gemini por defecto) cambia de cerebro sin tocar la UI. El motor local (GGUF + llama-server) incluso elimina la dependencia de APIs externas. Falta la parte de marca (`brand.ts`, tokens de color) solo si el objetivo es white-label visual.
 
