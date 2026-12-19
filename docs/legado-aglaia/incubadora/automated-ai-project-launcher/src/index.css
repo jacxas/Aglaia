@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+/* ─── NEXUS v25 · Global Base ─────────────────────────────────────────────── */
+/* Paradigm 5: ambient surfaces, soft selection, no harsh boundaries */
+
+html, body, #root {
+  height: 100%;
+  background: #020810;
+  color-scheme: dark;
+}
+
+body {
+  font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+}
+
+/* Custom scrollbar — thin, neon-tinted */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(34,211,238,0.25), rgba(139,92,246,0.25));
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, rgba(34,211,238,0.5), rgba(139,92,246,0.5));
+}
+
+/* Smooth selection */
+::selection {
+  background: rgba(34,211,238,0.35);
+  color: white;
+}
+
+/* Placeholder for muted inputs */
+input::placeholder { color: rgba(148,163,184,0.4); }
+
+/* Disable default focus outlines — we handle via ring utilities */
+*:focus { outline: none; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+
+/* Line-clamp utility fallback */
+.line-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

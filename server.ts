@@ -1,6 +1,11 @@
 import express from "express";
 import path from "path";
 import dotenv from "dotenv";
+import { createAuthStore, createAuthMiddleware, createLoginHandler, createCheckHandler } from "./src/auth";
+import { registerWebTools, guardToolCall, kernelRecordOutcome, kernelStatus, redactSecretsText, redactFullPipeline } from "./src/kernel/guard";
+import { globalMissionCompiler } from "./src/kernel/mission-compiler";
+import { globalCapabilityGraph } from "./src/kernel/capability-graph";
+import { executeMission } from "./src/kernel/missionRunner";
 import { GoogleGenAI, Type, FunctionDeclaration } from "@google/genai";
 import { dbService } from "./src/db";
 import { TOOL_REGISTRY, OrbiterCore } from "./src/orbiter";
@@ -54,6 +59,65 @@ const app = express();
 const PORT = Number(process.env.PORT || 3001);
 
 app.use(express.json());
+
+// --- AUTH (bloqueador P0 de la auditoría): /api/** protegido si AGLAIA_API_KEY está definida ---
+const AGLAIA_API_KEY = process.env.AGLAIA_API_KEY?.trim() || "";
+const authStore = createAuthStore();
+
+app.get("/healthz", (_req, res) => {
+  res.json({ ok: true, auth: Boolean(AGLAIA_API_KEY), uptime: process.uptime() });
+});
+app.post("/api/auth/login", createLoginHandler(AGLAIA_API_KEY, authStore));
+app.use(createAuthMiddleware(AGLAIA_API_KEY, authStore));
+// El check va DESPUÉS del middleware a propósito: es la sonda que el frontend
+// usa para detectar el bloqueo (401 → pantalla de desbloqueo).
+app.get("/api/auth/check", createCheckHandler(AGLAIA_API_KEY));
+
+// --- HEALERS DESHABILITADOS POR DEFECTO (P0 #3 del informe) ---
+// autoheal/codeheal/business-heal escriben archivos del repo y ejecutan tsc.
+// Sin este gate + auth, eran un RCE activable por cualquiera.
+const HEALERS_ENABLED = process.env.AGLAIA_ENABLE_HEALERS === "1";
+function healersGate(req: express.Request, res: express.Response, next: express.NextFunction) {
+  // Las lecturas (GET status/patches/backups) quedan visibles; las mutaciones no.
+  if (HEALERS_ENABLED || req.method === "GET") return next();
+  res.status(403).json({
+    error: "Healers deshabilitados por defecto. Para activarlos, arrancá con AGLAIA_ENABLE_HEALERS=1 (y tené AGLAIA_API_KEY definida).",
+  });
+}
+for (const prefix of ["/api/autoheal", "/api/codeheal", "/api/business-heal"]) {
+  app.use(prefix, healersGate);
+}
+if (HEALERS_ENABLED) {
+  console.log("🩹 Healers de código ACTIVOS vía AGLAIA_ENABLE_HEALERS=1 (pueden escribir archivos del repo).");
+} else {
+  console.log("🩹 Healers de código deshabilitados (AGLAIA_ENABLE_HEALERS no definida). Solo lectura.");
+}
+
+if (AGLAIA_API_KEY) {
+  console.log("🔐 Auth activa: /api/** protegido con AGLAIA_API_KEY (cookie de sesión o Authorization: Bearer).");
+} else {
+  console.log("⚠️  AGLAIA_API_KEY no definida: modo local, /api/** SIN autenticación. Definila antes de exponer el puerto.");
+}
+
+// --- KERNEL PORT (AGLAIA OS Tauri jun-2026 → web): manifiestos + guard de herramientas ---
+// Toda tool de /api/chat y /api/tools/execute pasa por Policy → Trust/Permission → Redaction.
+registerWebTools([
+  { id: "getSystemInfo", name: "getSystemInfo", description: "Info del sistema del host.", capabilities: ["read"], maxSensitivity: "INTERNAL", risk: "low" },
+  { id: "getEleganceWisdom", name: "getEleganceWisdom", description: "Citas de sabiduría de estilo.", capabilities: ["read"], maxSensitivity: "PUBLIC", risk: "low" },
+  { id: "calculateExpression", name: "calculateExpression", description: "Evalúa expresiones matemáticas.", capabilities: ["read"], maxSensitivity: "INTERNAL", risk: "low" },
+  { id: "writeScratchpad", name: "writeScratchpad", description: "Escribe una nota persistente.", capabilities: ["write"], maxSensitivity: "PRIVATE", risk: "medium" },
+  { id: "readScratchpad", name: "readScratchpad", description: "Lee una nota persistente.", capabilities: ["read"], maxSensitivity: "PRIVATE", risk: "low" },
+  { id: "listScratchpads", name: "listScratchpads", description: "Lista las notas guardadas.", capabilities: ["read"], maxSensitivity: "INTERNAL", risk: "low" },
+  { id: "compactDatabase", name: "compactDatabase", description: "Compacta/vacía la base SQLite.", capabilities: ["write"], maxSensitivity: "PRIVATE", risk: "high" },
+  { id: "listDirectory", name: "listDirectory", description: "Lista un directorio del workspace.", capabilities: ["read"], maxSensitivity: "PRIVATE", risk: "low" },
+  { id: "readTextFile", name: "readTextFile", description: "Lee un archivo de texto.", capabilities: ["read"], maxSensitivity: "PRIVATE", risk: "low" },
+  { id: "writeTextFile", name: "writeTextFile", description: "Escribe un archivo de texto.", capabilities: ["write"], maxSensitivity: "SECRET", risk: "medium" },
+  { id: "runLocalCommand", name: "runLocalCommand", description: "Ejecuta un comando local con sandbox.", capabilities: ["execute"], maxSensitivity: "SECRET", risk: "high" },
+  { id: "desktop.fs.read", name: "desktop.fs.read", description: "Lee un archivo (kernel desktop).", capabilities: ["read"], maxSensitivity: "PRIVATE", risk: "low" },
+  { id: "desktop.fs.write", name: "desktop.fs.write", description: "Escribe un archivo (kernel desktop).", capabilities: ["write"], maxSensitivity: "SECRET", risk: "medium" },
+  { id: "desktop.terminal.execute", name: "desktop.terminal.execute", description: "Ejecuta un comando (kernel desktop, sandbox).", capabilities: ["execute"], maxSensitivity: "SECRET", risk: "high" },
+]);
+console.log("🛡️ Kernel portado activo: Policy → Trust/Permission → Redaction sobre tools (Audit Ledger con hash-chain).");
 
 // Initialize server-side Gemini client lazily to avoid startup crashes if key is missing
 let aiInstance: GoogleGenAI | null = null;
@@ -176,7 +240,7 @@ const getSystemInfo = async () => {
     os: os === 'win32' ? 'Windows' : os === 'darwin' ? 'macOS' : 'Linux / Cloud Run Container',
     nodeVersion: process.version,
     memoryHeapUsed: `${freeMem}MB / ${totalMem}MB`,
-    database: "SQLite 3 (claws_data.db)",
+    database: "SQLite 3 (aglaia_data.db)",
     scratchpadCount: scratchpads.length,
     activeLogsCount: logsCount,
     vramAllocated: "6.36GB (53%)",
@@ -481,6 +545,56 @@ app.get("/api/database/health", async (req, res) => {
 const SENSITIVE_TOOLS = new Set(["writeScratchpad", "compactDatabase"]);
 
 // Execute a single queued Agent Tool Call from the Task Queue panel
+/**
+ * Dispatcher real de herramientas web (fuente única).
+ * Lo usan /api/tools/execute, el loop de chat y el Mission Runner.
+ * Valida argumentos y LANZA en caso de error (el caller decide cómo responder).
+ */
+async function executeWebTool(toolName: string, args: Record<string, unknown>): Promise<unknown> {
+  if (toolName === "getSystemInfo") {
+    return await getSystemInfo();
+  }
+  if (toolName === "getEleganceWisdom") {
+    return getEleganceWisdom();
+  }
+  if (toolName === "calculateExpression") {
+    const expr = typeof args?.expression === "string" ? args.expression.trim() : "";
+    if (!expr) {
+      throw new Error("Missing 'expression' argument for calculateExpression.");
+    }
+    const result = calculateExpression(expr);
+    if (typeof result === "string" && result.startsWith("Error:")) {
+      throw new Error(result);
+    }
+    return result;
+  }
+  if (toolName === "writeScratchpad") {
+    const title = typeof args?.title === "string" ? args.title.trim() : "";
+    const content = typeof args?.content === "string" ? args.content : "";
+    if (!title || !content) {
+      throw new Error("Both 'title' and 'content' arguments are required for writeScratchpad.");
+    }
+    return await writeScratchpad(title, content);
+  }
+  if (toolName === "readScratchpad") {
+    const title = typeof args?.title === "string" ? args.title.trim() : "";
+    if (!title) {
+      throw new Error("Missing 'title' argument for readScratchpad.");
+    }
+    return await readScratchpad(title);
+  }
+  if (toolName === "listScratchpads") {
+    return await listScratchpads();
+  }
+  if (toolName === "compactDatabase") {
+    return await dbService.compactDatabase();
+  }
+  if (toolName === "databaseStats") {
+    return await dbService.getDatabaseStats();
+  }
+  throw new Error(`Unsupported tool '${toolName}'.`);
+}
+
 app.post("/api/tools/execute", async (req, res) => {
   const { toolName, args = {}, priority = "normal", workflowName = "Task Queue", chatId } = req.body || {};
   if (!toolName || typeof toolName !== "string") {
@@ -488,6 +602,17 @@ app.post("/api/tools/execute", async (req, res) => {
   }
 
   const startedAt = Date.now();
+
+  // ─── KERNEL GUARD: Policy → Trust/Permission → (Redaction in-place de args) ───
+  const kernelGate = await guardToolCall(toolName, args, { source: "task_queue" });
+  if (!kernelGate.allowed) {
+    return res.status(403).json({
+      success: false,
+      toolName,
+      durationMs: Math.max(1, Date.now() - startedAt),
+      error: `🛡️ Kernel bloqueó '${toolName}': ${kernelGate.reason}`,
+    });
+  }
 
   // Confirmación interactivas por Telegram para herramientas sensibles
   if (chatId && SENSITIVE_TOOLS.has(toolName)) {
@@ -513,43 +638,7 @@ app.post("/api/tools/execute", async (req, res) => {
     }
   }
   try {
-    let result: any;
-
-    if (toolName === "getSystemInfo") {
-      result = await getSystemInfo();
-    } else if (toolName === "getEleganceWisdom") {
-      result = getEleganceWisdom();
-    } else if (toolName === "calculateExpression") {
-      const expr = typeof args?.expression === "string" ? args.expression.trim() : "";
-      if (!expr) {
-        throw new Error("Missing 'expression' argument for calculateExpression.");
-      }
-      result = calculateExpression(expr);
-      if (typeof result === "string" && result.startsWith("Error:")) {
-        throw new Error(result);
-      }
-    } else if (toolName === "writeScratchpad") {
-      const title = typeof args?.title === "string" ? args.title.trim() : "";
-      const content = typeof args?.content === "string" ? args.content : "";
-      if (!title || !content) {
-        throw new Error("Both 'title' and 'content' arguments are required for writeScratchpad.");
-      }
-      result = await writeScratchpad(title, content);
-    } else if (toolName === "readScratchpad") {
-      const title = typeof args?.title === "string" ? args.title.trim() : "";
-      if (!title) {
-        throw new Error("Missing 'title' argument for readScratchpad.");
-      }
-      result = await readScratchpad(title);
-    } else if (toolName === "listScratchpads") {
-      result = await listScratchpads();
-    } else if (toolName === "compactDatabase") {
-      result = await dbService.compactDatabase();
-    } else if (toolName === "databaseStats") {
-      result = await dbService.getDatabaseStats();
-    } else {
-      return res.status(400).json({ error: `Unsupported tool '${toolName}'.` });
-    }
+    const result: any = await executeWebTool(toolName, args);
 
     const durationMs = Math.max(1, Date.now() - startedAt);
     const hasResultError = Boolean(result && typeof result === "object" && "error" in result);
@@ -794,6 +883,56 @@ app.post("/api/orbiter/simulate-step", async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+app.get("/api/kernel/status", async (_req, res) => {
+  try {
+    res.json(await kernelStatus());
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Kernel status failed" });
+  }
+});
+
+// --- Mission Compiler (port): compila una intención en un MissionManifest validado.
+// Solo dry-run/compilación: NO ejecuta nada. La ejecución sigue por el guard.
+app.get("/api/kernel/mission/graph", (_req, res) => {
+  res.json(globalCapabilityGraph.exportGraph());
+});
+app.post("/api/kernel/mission/compile", (req, res) => {
+  const goal = typeof req.body?.goal === "string" ? req.body.goal.trim() : "";
+  if (!goal) {
+    return res.status(400).json({ error: "goal es requerido." });
+  }
+  try {
+    res.json(globalMissionCompiler.compile(goal));
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Mission compile failed" });
+  }
+});
+
+// --- Mission Runner (port): EJECUTA una misión compilada paso a paso.
+// Cada paso pasa por el kernel guard (Policy → Trust/Permission → Redaction)
+// y deja bloque MISSION_* en el Audit Ledger. Parada: veto → halted, fallo → failed.
+app.post("/api/kernel/mission/execute", async (req, res) => {
+  const goal = typeof req.body?.goal === "string" ? req.body.goal.trim() : "";
+  const paramsByTool = (req.body?.params && typeof req.body.params === "object") ? req.body.params : {};
+  if (!goal) {
+    return res.status(400).json({ error: "goal es requerido." });
+  }
+  try {
+    const result = await executeMission({
+      goal,
+      paramsByTool,
+      source: "api",
+      dispatch: executeWebTool,
+    });
+    const httpStatus = result.status === "completed" ? 200 : result.status === "halted" ? 403 : 422;
+    res.status(httpStatus).json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Mission execution failed" });
+  }
+});
+
+
 
 app.get("/api/llm/status", (_req, res) => {
   res.json(getLlmStatus());
@@ -1178,17 +1317,31 @@ app.post("/api/chat", async (req, res) => {
       source: 'chat'
     });
 
-    // Map history to contents
+    // Map history to contents — con redacción de secretos (Redaction Engine del kernel)
     const contents: any[] = [];
+    let outboundRedactions = 0;
     if (history && Array.isArray(history)) {
       history.forEach((h: any) => {
+        const r = redactSecretsText(String(h.text ?? ""));
+        outboundRedactions += r.redactions;
         contents.push({
           role: h.sender === "user" ? "user" : "model",
-          parts: [{ text: h.text }],
+          parts: [{ text: r.output }],
         });
       });
     }
-    contents.push({ role: "user", parts: [{ text: message }] });
+    const redactedMessage = redactSecretsText(String(message ?? ""));
+    outboundRedactions += redactedMessage.redactions;
+    // Con búsqueda web activa, además aplica el pipeline completo (paths, nombres, código).
+    const outboundMessage = useGoogleSearch
+      ? redactFullPipeline(redactedMessage.output).output
+      : redactedMessage.output;
+    contents.push({ role: "user", parts: [{ text: outboundMessage }] });
+    if (outboundRedactions > 0) {
+      await dbService.addAgentLog("planner", `🛡️ [KERNEL] Redaction aplicada al turn: ${outboundRedactions} secreto(s) eliminado(s) antes del oráculo.`, {
+        toolName: "RedactionEngine", status: "success", source: "kernel_guard",
+      });
+    }
 
     const localDeclarations = [
       getSystemInfoDeclaration,
@@ -1219,10 +1372,10 @@ app.post("/api/chat", async (req, res) => {
         ...(Array.isArray(history)
           ? history.map((h: any) => ({
               role: (h.sender === "user" ? "user" : "assistant") as "user" | "assistant",
-              content: String(h.text || ""),
+              content: redactSecretsText(String(h.text || "")).output,
             }))
           : []),
-        { role: "user", content: message },
+        { role: "user", content: outboundMessage },
       ];
 
       const openAITools: OpenAIToolDeclaration[] = localDeclarations.map((decl) => ({
@@ -1389,52 +1542,50 @@ app.post("/api/chat", async (req, res) => {
             timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
           });
 
-          const toolStartedAt = Date.now();
-          try {
-            if (name === "getSystemInfo") {
-              result = await getSystemInfo();
-            } else if (name === "getEleganceWisdom") {
-              result = getEleganceWisdom();
-            } else if (name === "calculateExpression") {
-              result = calculateExpression(args.expression as string);
-            } else if (name === "writeScratchpad") {
-              result = await writeScratchpad(args.title as string, args.content as string);
-            } else if (name === "readScratchpad") {
-              result = await readScratchpad(args.title as string);
-            } else if (name === "listScratchpads") {
-              result = await listScratchpads();
-            } else {
-              result = { error: "Unknown tool name." };
-            }
+          // ─── KERNEL GUARD: Policy → Trust/Permission → (Redaction in-place de args) ───
+          const gate = await guardToolCall(name, args, { source: "chat_tool" });
 
-            const toolDurationMs = Math.max(1, Date.now() - toolStartedAt);
-            const hasResultError = Boolean(result && typeof result === 'object' && 'error' in result);
-            await dbService.addAgentLog(
-              hasResultError ? 'error' : 'info',
-              `Tool '${name}' ${hasResultError ? 'failed' : 'returned'} (${toolDurationMs}ms): ${JSON.stringify(result)}`,
-              {
-                toolName: name,
-                durationMs: toolDurationMs,
-                status: hasResultError ? 'error' : 'success',
-                context: 'local',
-                source: 'chat_tool'
-              }
-            );
-            steps[steps.length - 1].status = hasResultError ? "error" : "success";
-            steps[steps.length - 1].result = result;
-
-          } catch (toolErr: any) {
-            const toolDurationMs = Math.max(1, Date.now() - toolStartedAt);
-            result = { error: toolErr.message || "Execution error" };
-            await dbService.addAgentLog('error', `Tool '${name}' failed (${toolDurationMs}ms): ${result.error}`, {
-              toolName: name,
-              durationMs: toolDurationMs,
-              status: 'error',
-              context: 'local',
-              source: 'chat_tool'
-            });
+          if (!gate.allowed) {
+            result = { error: `🛡️ Kernel bloqueó '${name}': ${gate.reason}` };
             steps[steps.length - 1].status = "error";
             steps[steps.length - 1].result = result;
+          } else {
+            const toolStartedAt = Date.now();
+            try {
+              // Dispatcher único (misma fuente que /api/tools/execute y el Mission Runner)
+              result = await executeWebTool(name, args);
+
+              const toolDurationMs = Math.max(1, Date.now() - toolStartedAt);
+              const hasResultError = Boolean(result && typeof result === 'object' && 'error' in result);
+              await kernelRecordOutcome(name, !hasResultError, toolDurationMs);
+              await dbService.addAgentLog(
+                hasResultError ? 'error' : 'info',
+                `Tool '${name}' ${hasResultError ? 'failed' : 'returned'} (${toolDurationMs}ms): ${JSON.stringify(result)}`,
+                {
+                  toolName: name,
+                  durationMs: toolDurationMs,
+                  status: hasResultError ? 'error' : 'success',
+                  context: 'local',
+                  source: 'chat_tool'
+                }
+              );
+              steps[steps.length - 1].status = hasResultError ? "error" : "success";
+              steps[steps.length - 1].result = result;
+
+            } catch (toolErr: any) {
+              const toolDurationMs = Math.max(1, Date.now() - toolStartedAt);
+              result = { error: toolErr.message || "Execution error" };
+              await kernelRecordOutcome(name, false, toolDurationMs);
+              await dbService.addAgentLog('error', `Tool '${name}' failed (${toolDurationMs}ms): ${result.error}`, {
+                toolName: name,
+                durationMs: toolDurationMs,
+                status: 'error',
+                context: 'local',
+                source: 'chat_tool'
+              });
+              steps[steps.length - 1].status = "error";
+              steps[steps.length - 1].result = result;
+            }
           }
 
           functionResponses.push({
@@ -1578,7 +1729,7 @@ async function bootstrap() {
   }
 
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`🦞 Claws backend ready and running at http://localhost:${PORT}`);
+    console.log(`🦞 Aglaia backend ready and running at http://localhost:${PORT}`);
     const telegramSessions = new Map<number, Array<{ sender: "user" | "assistant"; text: string }>>();
     startTelegramBridge({
       getStatusText: () => {

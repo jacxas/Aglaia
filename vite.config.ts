@@ -12,6 +12,9 @@ export default defineConfig(() => {
       },
     },
     server: {
+      // Permitir el host de preview del sandbox (dominios *.e2b.app) además de localhost.
+      allowedHosts: ['.e2b.app'],
+      host: true,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modifyâfile watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "workspaceIdentity": "9d78d61ceb2831f9e276fcb6946409e878948330f4b86536275e644cb7a06078",
+  "agentId": "main",
+  "authScope": "user.52864986845cdc72c5638c0374463867",
+  "proposalId": "evo-2026-07-28-aglaia-design-freeze-evidence-gate",
+  "signature": "aglaia-design-freeze-evidence-gate",
+  "status": "approved",
+  "archiveFileName": "aglaia-design-freeze-evidence-gate.md",
+  "archiveContentHash": "87dfc6496d237bff157dcb977f3ebea6ba498fc82942606604a6785e4a6b0352",
+  "claimedAt": "2026-09-02T06:46:05.603Z",
+  "hmac": "4db92d5ce308919d4d26c1deca9c0ca6eb5674bbd97ecee791a2fd8b1196d28e"
+}

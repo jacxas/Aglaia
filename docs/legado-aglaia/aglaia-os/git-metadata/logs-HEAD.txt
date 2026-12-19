@@ -1,0 +1,2 @@
+0000000000000000000000000000000000000000 1d6a3af9d6384914cd07f316bb20a532393c0789 zwork <zwork@local> 1797580553 -0300	commit (initial): Snapshot inicial de AGLAIA OS (kernel local con Tauri)
+1d6a3af9d6384914cd07f316bb20a532393c0789 908abf1c3dcb193814abdefec3934a233bad7a9b javier Castro <jacxas@gmail.com> 1797580610 -0300	commit (amend): Snapshot inicial de AGLAIA OS (kernel local con Tauri)

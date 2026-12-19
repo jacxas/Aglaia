@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { BRAND } from './brand';
 import { Shield, Sparkles, Terminal as TerminalIcon, Radio, Share2, HelpCircle, Activity, Loader2, AlertTriangle, Database, Brain, CheckCircle, XCircle, Plus, Trash2, Edit, Save, FileText, FolderOpen, BookOpen, Download, BarChart3, Milestone, Search, X, Minimize2, Mic } from 'lucide-react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine } from 'recharts';
 import VisualOrbe, { OrbeMaterial } from './components/VisualOrbe';
@@ -747,7 +748,7 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
           </div>
           <div>
             <h1 className={`text-2xl md:text-3xl font-display font-bold tracking-tight leading-none uppercase ${theme === 'light' ? 'text-zinc-900' : 'text-white'}`}>
-              Santuario Aglaia <span className="text-yellow-600">v1.0.0</span>
+              Santuario {BRAND.name} <span className="text-yellow-600">v1.0.0</span>
             </h1>
             <p className={`text-[10px] font-mono uppercase tracking-widest mt-1.5 ${theme === 'light' ? 'text-zinc-500' : 'text-yellow-650/70'}`}>Hermético • Soberano • Exclusivo</p>
           </div>
