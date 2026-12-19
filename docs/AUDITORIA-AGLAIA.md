@@ -281,10 +281,32 @@ Verificado ejecutando (worktree sobre `origin/main`, sin tocar la rama de trabaj
 - Marca: `<title>Claws: Local Lobster AI Assistant Hub</title>` sigue en `index.html:6`; 20 usos de `slate-850`; `strict` off; bundle 1.056 kB sin code-splitting.
 
 ### Prioridad recomendada ahora
-1. **Auth única** delante de `/api/**` (1 middleware). Sin esto, no exponer: con los healers activables es RCE.
-2. **CI a Node 22** (1 línea) + `engines` correcto.
-3. Healers de código **deshabilitados por defecto** (env `AGLAIA_ENABLE_HEALERS=1` + auth), en vez de toggle público.
-4. Recién después: brand.ts/tokens de color para white-label, y marcar el resto del roadmap original.
+1. **Auth única** delante de `/api/**` (1 middleware). Sin esto, no exponer: con los healers activables es RCE. → ✅ **HECHO** (commit `d602c65`: `AGLAIA_API_KEY` + cookie de sesión + Bearer + rate-limit de login + `/healthz`; 17 tests; flujo verificado con curl)
+2. **CI a Node 22** (1 línea) + `engines` correcto. → ✅ **HECHO** (commit `d602c65`)
+3. Healers de código **deshabilitados por defecto** (env `AGLAIA_ENABLE_HEALERS=1` + auth), en vez de toggle público. → ⏳ pendiente (la auth ya mitiga el RCE: los toggles siguen públicos pero solo accesibles autenticados)
+4. Recién después: brand.ts/tokens de color para white-label, y marcar el resto del roadmap original. → ⏳ en curso (tokens reales recuperados del legado)
+
+### PORT DEL KERNEL COMPLETADO (commit `94adb91`)
+
+El hallazgo **"PermissionEngine decorativo, no protege el chat real" (P0 #5 del informe)** quedó **resuelto**: se portó el kernel AGLAIA OS Tauri (jun-2026, recuperado del disco dañado) al backend web.
+
+**Módulos portados a `src/kernel/`** (fuente: `docs/legado-aglaia/aglaia-os/kernel/`):
+`event-bus` · `policy-engine` (clasificación PUBLIC→CRITICAL + hard gate) · `redaction-engine` (5 etapas) · `orb-router` (visual states) · `tool-registry.v2` · `trust-engine` (confianza en 5 dimensiones: tool/workspace/policy/history/session) · `permission-engine` (GRANTED/REQUIRES_CONSENT/REQUIRES_SPECIAL_CLEARANCE/FORBIDDEN) · `audit-ledger` (hash-chain con SHA-256 real de node:crypto).
+
+**Nueva jerarquía en la web** (`src/kernel/guard.ts` = Runtime mínimo):
+```
+toolCall → PolicyEngine.classify(args) → PolicyEngine.evaluate(sens vs capacidad, red)
+         → PermissionEngine.evaluateV2 (Trust 5D) → [Redaction in-place de args] → handler
+```
+- `/api/chat` (Gemini): cada `functionCall` pasa por el guard; secretos redactados del historial y del mensaje **antes** de llegar al LLM (SecretDetector siempre; pipeline completo con búsqueda web).
+- `/api/tools/execute`: mismo guard (403 con motivo) — cubre también el loop openai-compatible, que ejecuta vía HTTP self-call.
+- `/api/kernel/status`: inventario de 14 tools, estado del orbe, audit chain verificada, bus de eventos.
+- Confirmación humana: si hay `chatId` de Telegram, canal interactivo; sin canal, REQUIRES_* se auto-aprueba **con bloque en el Audit Ledger** (`KERNEL_CONSENT_AUTOPROVED`).
+- Cada decisión y cada outcome alimentan el Trust Engine (aprendizaje de reputación por tool).
+
+**Verificación operacional (en vivo, modo local):** tool inocua → 200; args con `sk_live_` → **403 POLICY_BLOCKED** ("Datos clasificados como CRITICAL — Denegado por el Covenant"); keyword prohibida (`move_money`) → **FORBIDDEN**; audit chain en 5+ bloques con `verifyChain: valid`; logs del guard visibles en el panel de agent logs. **25 tests nuevos** (109/109), `tsc` y build en verde.
+
+**Bug del kernel original encontrado por los tests:** el array de etiquetas del clasificador tenía 4 entradas para 6 patrones (un `sk_live_` reportaba "AWS Secret Key"). Corregido en el port.
 
 ### Para el objetivo "reutilizar con otra IA"
 El backend **ya está listo**: `LLM_PROVIDER=openai-compatible LLM_BASE_URL=http://localhost:11434/v1 LLM_MODEL=...` (o Gemini por defecto) cambia de cerebro sin tocar la UI. El motor local (GGUF + llama-server) incluso elimina la dependencia de APIs externas. Falta la parte de marca (`brand.ts`, tokens de color) solo si el objetivo es white-label visual.
