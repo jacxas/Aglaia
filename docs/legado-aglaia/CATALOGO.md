@@ -69,3 +69,12 @@ Ubicación en el workspace: `docs/legado-aglaia/`.
 - Módulos DEAD del kernel (auto-claw-loop, scheduler, transaction, resource-manager, workspace-manager, rollback-engine, self-certification, kernel-validator, mission-lab, mission-recorder, capability-discovery, sandbox-runtime) — en Drive; los del snapshot zip ya están acá.
 
 *Última actualización: 2026-12-19, por la auditoría en curso.*
+
+## Lote 3 — Variantes de la incubadora (2026-12-19, Drive)
+
+Carpeta `incubadora/` con 4 exports AI Studio del 28-06-2026 (mismo stack que el skin): NEXUS v25 (launcher con CursorOrb/Security-covenant), connector-capability-mapping-engine, create-dashboard-from-archive (referencia dashboard), modular-llm-agent-framework. Detalles en `incubadora/README-INCUBADORA.md`.
+
+**Notas de la pasada completa por Drive:**
+- `proyectos.zip` (3,5 GB): la subida grande del disco — excede el límite de descarga (100 MB/archivo). Para piezas específicas: extraer y subir por separado.
+- El resto de zips en Drive son otros proyectos de la incubadora o archivos personales antiguos (catalogados en `incubadora/README-INCUBADORA.md`).
+- El material valioso de `aglaia-os` ya estaba íntegro desde el lote 2 (root, kernel vivo, snapshot, git-metadata).
