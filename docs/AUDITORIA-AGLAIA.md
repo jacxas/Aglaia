@@ -283,8 +283,8 @@ Verificado ejecutando (worktree sobre `origin/main`, sin tocar la rama de trabaj
 ### Prioridad recomendada ahora
 1. **Auth única** delante de `/api/**` (1 middleware). Sin esto, no exponer: con los healers activables es RCE. → ✅ **HECHO** (commit `d602c65`: `AGLAIA_API_KEY` + cookie de sesión + Bearer + rate-limit de login + `/healthz`; 17 tests; flujo verificado con curl)
 2. **CI a Node 22** (1 línea) + `engines` correcto. → ✅ **HECHO** (commit `d602c65`)
-3. Healers de código **deshabilitados por defecto** (env `AGLAIA_ENABLE_HEALERS=1` + auth), en vez de toggle público. → ⏳ pendiente (la auth ya mitiga el RCE: los toggles siguen públicos pero solo accesibles autenticados)
-4. Recién después: brand.ts/tokens de color para white-label, y marcar el resto del roadmap original. → ⏳ en curso (tokens reales recuperados del legado)
+3. Healers de código **deshabilitados por defecto** (env `AGLAIA_ENABLE_HEALERS=1` + auth), en vez de toggle público. → ✅ **HECHO**: gate en server.ts bloquea POST de `/api/autoheal/*`, `/api/codeheal/*`, `/api/business-heal/*` sin el env (GET de estado sigue visible). Verificado en vivo: enable→403 con mensaje, status→200.
+4. Recién después: brand.ts/tokens de color para white-label, y marcar el resto del roadmap original. → ✅ **HECHO**: `src/brand.ts` con los tokens reales (`#d4af37`, `#050505`, Cinzel, materiales del orbe con semántica de sensibilidad) + tokens en `@theme` de `index.css` (genera `bg-gold`, `text-obsidian`, `font-title`...) + clases firma `.glass` y `.pulse-gold`. `AuthGate` y el encabezado de `App.tsx` consumen `BRAND`.
 
 ### PORT DEL KERNEL COMPLETADO (commit `94adb91`)
 

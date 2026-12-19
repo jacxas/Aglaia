@@ -3,6 +3,8 @@ import path from "path";
 import dotenv from "dotenv";
 import { createAuthStore, createAuthMiddleware, createLoginHandler, createCheckHandler } from "./src/auth";
 import { registerWebTools, guardToolCall, kernelRecordOutcome, kernelStatus, redactSecretsText, redactFullPipeline } from "./src/kernel/guard";
+import { globalMissionCompiler } from "./src/kernel/mission-compiler";
+import { globalCapabilityGraph } from "./src/kernel/capability-graph";
 import { GoogleGenAI, Type, FunctionDeclaration } from "@google/genai";
 import { dbService } from "./src/db";
 import { TOOL_REGISTRY, OrbiterCore } from "./src/orbiter";
@@ -69,6 +71,26 @@ app.use(createAuthMiddleware(AGLAIA_API_KEY, authStore));
 // El check va DESPUÉS del middleware a propósito: es la sonda que el frontend
 // usa para detectar el bloqueo (401 → pantalla de desbloqueo).
 app.get("/api/auth/check", createCheckHandler(AGLAIA_API_KEY));
+
+// --- HEALERS DESHABILITADOS POR DEFECTO (P0 #3 del informe) ---
+// autoheal/codeheal/business-heal escriben archivos del repo y ejecutan tsc.
+// Sin este gate + auth, eran un RCE activable por cualquiera.
+const HEALERS_ENABLED = process.env.AGLAIA_ENABLE_HEALERS === "1";
+function healersGate(req: express.Request, res: express.Response, next: express.NextFunction) {
+  // Las lecturas (GET status/patches/backups) quedan visibles; las mutaciones no.
+  if (HEALERS_ENABLED || req.method === "GET") return next();
+  res.status(403).json({
+    error: "Healers deshabilitados por defecto. Para activarlos, arrancá con AGLAIA_ENABLE_HEALERS=1 (y tené AGLAIA_API_KEY definida).",
+  });
+}
+for (const prefix of ["/api/autoheal", "/api/codeheal", "/api/business-heal"]) {
+  app.use(prefix, healersGate);
+}
+if (HEALERS_ENABLED) {
+  console.log("🩹 Healers de código ACTIVOS vía AGLAIA_ENABLE_HEALERS=1 (pueden escribir archivos del repo).");
+} else {
+  console.log("🩹 Healers de código deshabilitados (AGLAIA_ENABLE_HEALERS no definida). Solo lectura.");
+}
 
 if (AGLAIA_API_KEY) {
   console.log("🔐 Auth activa: /api/** protegido con AGLAIA_API_KEY (cookie de sesión o Authorization: Bearer).");
@@ -854,6 +876,24 @@ app.get("/api/kernel/status", async (_req, res) => {
     res.status(500).json({ error: err?.message || "Kernel status failed" });
   }
 });
+
+// --- Mission Compiler (port): compila una intención en un MissionManifest validado.
+// Solo dry-run/compilación: NO ejecuta nada. La ejecución sigue por el guard.
+app.get("/api/kernel/mission/graph", (_req, res) => {
+  res.json(globalCapabilityGraph.exportGraph());
+});
+app.post("/api/kernel/mission/compile", (req, res) => {
+  const goal = typeof req.body?.goal === "string" ? req.body.goal.trim() : "";
+  if (!goal) {
+    return res.status(400).json({ error: "goal es requerido." });
+  }
+  try {
+    res.json(globalMissionCompiler.compile(goal));
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Mission compile failed" });
+  }
+});
+
 
 app.get("/api/llm/status", (_req, res) => {
   res.json(getLlmStatus());

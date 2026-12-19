@@ -22,6 +22,7 @@ import {
 import { globalPermissionEngine, type PermissionVerdict } from "./permission-engine";
 import { globalTrustEngine } from "./trust-engine";
 import { globalAuditLedger } from "./audit-ledger";
+import { globalCapabilityGraph } from "./capability-graph";
 import { dbService } from "../db";
 
 export interface WebToolDef {
@@ -57,7 +58,7 @@ export interface GateResult {
   correlationId: string;
 }
 
-/** Registra los manifiestos de las herramientas web en el Tool Registry v2. */
+/** Registra los manifiestos de las herramientas web en el Tool Registry v2 y el Capability Graph. */
 export function registerWebTools(defs: WebToolDef[]): void {
   for (const d of defs) {
     globalToolRegistryV2.register({
@@ -76,6 +77,23 @@ export function registerWebTools(defs: WebToolDef[]): void {
       outputSchema: {},
       handler: async () => ({}),
     });
+    // Nodo en el Capability Graph para que el Mission Compiler pueda compilar goals.
+    if (!globalCapabilityGraph.getNode(d.id)) {
+      globalCapabilityGraph.addNode({
+        toolId: d.id,
+        name: d.name,
+        description: d.description,
+        agentOwner: String(d.agentOwner ?? "System"),
+        runtime: d.runtime ?? "graphite",
+        requires: d.needsInternet ? [{ kind: "network", level: "internet" }] : [],
+        provides: [...d.capabilities],
+        dependedBy: new Set(),
+        averageTimeMs: d.risk === "high" ? 4000 : 300,
+        failureRate: 0.02,
+        isDestructive: d.risk === "high",
+        canRollback: d.capabilities.includes("write"),
+      });
+    }
   }
   globalEventBus.emit("capability.discovered", { count: defs.length }, "KernelGuard");
 }

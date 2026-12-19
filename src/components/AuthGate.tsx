@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { KeyRound, Loader2, Lock } from 'lucide-react';
+import { BRAND } from '../brand';
 
 type AuthState = 'checking' | 'locked' | 'open';
 
@@ -65,11 +66,11 @@ export default function AuthGate({ children }: { children: ReactNode }) {
             </div>
           </div>
 
-          <h1 className="text-center font-serif text-2xl tracking-[0.3em] text-yellow-500/90 mb-1">
-            AGLAIA
+          <h1 className="text-center font-title text-2xl tracking-[0.3em] text-gold/90 mb-1">
+            {BRAND.name.toUpperCase()}
           </h1>
           <p className="text-center text-[11px] uppercase tracking-[0.25em] text-zinc-500 mb-7">
-            Acceso restringido
+            {BRAND.tagline}
           </p>
 
           <label className="block text-[10px] uppercase tracking-widest text-zinc-400 mb-2" htmlFor="aglaia-key">
