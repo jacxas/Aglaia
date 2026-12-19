@@ -1,6 +1,7 @@
 import express from "express";
 import path from "path";
 import dotenv from "dotenv";
+import { createAuthStore, createAuthMiddleware, createLoginHandler, createCheckHandler } from "./src/auth";
 import { GoogleGenAI, Type, FunctionDeclaration } from "@google/genai";
 import { dbService } from "./src/db";
 import { TOOL_REGISTRY, OrbiterCore } from "./src/orbiter";
@@ -54,6 +55,25 @@ const app = express();
 const PORT = Number(process.env.PORT || 3001);
 
 app.use(express.json());
+
+// --- AUTH (bloqueador P0 de la auditoría): /api/** protegido si AGLAIA_API_KEY está definida ---
+const AGLAIA_API_KEY = process.env.AGLAIA_API_KEY?.trim() || "";
+const authStore = createAuthStore();
+
+app.get("/healthz", (_req, res) => {
+  res.json({ ok: true, auth: Boolean(AGLAIA_API_KEY), uptime: process.uptime() });
+});
+app.post("/api/auth/login", createLoginHandler(AGLAIA_API_KEY, authStore));
+app.use(createAuthMiddleware(AGLAIA_API_KEY, authStore));
+// El check va DESPUÉS del middleware a propósito: es la sonda que el frontend
+// usa para detectar el bloqueo (401 → pantalla de desbloqueo).
+app.get("/api/auth/check", createCheckHandler(AGLAIA_API_KEY));
+
+if (AGLAIA_API_KEY) {
+  console.log("🔐 Auth activa: /api/** protegido con AGLAIA_API_KEY (cookie de sesión o Authorization: Bearer).");
+} else {
+  console.log("⚠️  AGLAIA_API_KEY no definida: modo local, /api/** SIN autenticación. Definila antes de exponer el puerto.");
+}
 
 // Initialize server-side Gemini client lazily to avoid startup crashes if key is missing
 let aiInstance: GoogleGenAI | null = null;
