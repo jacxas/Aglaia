@@ -5,6 +5,7 @@ import { createAuthStore, createAuthMiddleware, createLoginHandler, createCheckH
 import { registerWebTools, guardToolCall, kernelRecordOutcome, kernelStatus, redactSecretsText, redactFullPipeline } from "./src/kernel/guard";
 import { globalMissionCompiler } from "./src/kernel/mission-compiler";
 import { globalCapabilityGraph } from "./src/kernel/capability-graph";
+import { executeMission } from "./src/kernel/missionRunner";
 import { GoogleGenAI, Type, FunctionDeclaration } from "@google/genai";
 import { dbService } from "./src/db";
 import { TOOL_REGISTRY, OrbiterCore } from "./src/orbiter";
@@ -544,6 +545,56 @@ app.get("/api/database/health", async (req, res) => {
 const SENSITIVE_TOOLS = new Set(["writeScratchpad", "compactDatabase"]);
 
 // Execute a single queued Agent Tool Call from the Task Queue panel
+/**
+ * Dispatcher real de herramientas web (fuente única).
+ * Lo usan /api/tools/execute, el loop de chat y el Mission Runner.
+ * Valida argumentos y LANZA en caso de error (el caller decide cómo responder).
+ */
+async function executeWebTool(toolName: string, args: Record<string, unknown>): Promise<unknown> {
+  if (toolName === "getSystemInfo") {
+    return await getSystemInfo();
+  }
+  if (toolName === "getEleganceWisdom") {
+    return getEleganceWisdom();
+  }
+  if (toolName === "calculateExpression") {
+    const expr = typeof args?.expression === "string" ? args.expression.trim() : "";
+    if (!expr) {
+      throw new Error("Missing 'expression' argument for calculateExpression.");
+    }
+    const result = calculateExpression(expr);
+    if (typeof result === "string" && result.startsWith("Error:")) {
+      throw new Error(result);
+    }
+    return result;
+  }
+  if (toolName === "writeScratchpad") {
+    const title = typeof args?.title === "string" ? args.title.trim() : "";
+    const content = typeof args?.content === "string" ? args.content : "";
+    if (!title || !content) {
+      throw new Error("Both 'title' and 'content' arguments are required for writeScratchpad.");
+    }
+    return await writeScratchpad(title, content);
+  }
+  if (toolName === "readScratchpad") {
+    const title = typeof args?.title === "string" ? args.title.trim() : "";
+    if (!title) {
+      throw new Error("Missing 'title' argument for readScratchpad.");
+    }
+    return await readScratchpad(title);
+  }
+  if (toolName === "listScratchpads") {
+    return await listScratchpads();
+  }
+  if (toolName === "compactDatabase") {
+    return await dbService.compactDatabase();
+  }
+  if (toolName === "databaseStats") {
+    return await dbService.getDatabaseStats();
+  }
+  throw new Error(`Unsupported tool '${toolName}'.`);
+}
+
 app.post("/api/tools/execute", async (req, res) => {
   const { toolName, args = {}, priority = "normal", workflowName = "Task Queue", chatId } = req.body || {};
   if (!toolName || typeof toolName !== "string") {
@@ -587,43 +638,7 @@ app.post("/api/tools/execute", async (req, res) => {
     }
   }
   try {
-    let result: any;
-
-    if (toolName === "getSystemInfo") {
-      result = await getSystemInfo();
-    } else if (toolName === "getEleganceWisdom") {
-      result = getEleganceWisdom();
-    } else if (toolName === "calculateExpression") {
-      const expr = typeof args?.expression === "string" ? args.expression.trim() : "";
-      if (!expr) {
-        throw new Error("Missing 'expression' argument for calculateExpression.");
-      }
-      result = calculateExpression(expr);
-      if (typeof result === "string" && result.startsWith("Error:")) {
-        throw new Error(result);
-      }
-    } else if (toolName === "writeScratchpad") {
-      const title = typeof args?.title === "string" ? args.title.trim() : "";
-      const content = typeof args?.content === "string" ? args.content : "";
-      if (!title || !content) {
-        throw new Error("Both 'title' and 'content' arguments are required for writeScratchpad.");
-      }
-      result = await writeScratchpad(title, content);
-    } else if (toolName === "readScratchpad") {
-      const title = typeof args?.title === "string" ? args.title.trim() : "";
-      if (!title) {
-        throw new Error("Missing 'title' argument for readScratchpad.");
-      }
-      result = await readScratchpad(title);
-    } else if (toolName === "listScratchpads") {
-      result = await listScratchpads();
-    } else if (toolName === "compactDatabase") {
-      result = await dbService.compactDatabase();
-    } else if (toolName === "databaseStats") {
-      result = await dbService.getDatabaseStats();
-    } else {
-      return res.status(400).json({ error: `Unsupported tool '${toolName}'.` });
-    }
+    const result: any = await executeWebTool(toolName, args);
 
     const durationMs = Math.max(1, Date.now() - startedAt);
     const hasResultError = Boolean(result && typeof result === "object" && "error" in result);
@@ -893,6 +908,30 @@ app.post("/api/kernel/mission/compile", (req, res) => {
     res.status(500).json({ error: err?.message || "Mission compile failed" });
   }
 });
+
+// --- Mission Runner (port): EJECUTA una misión compilada paso a paso.
+// Cada paso pasa por el kernel guard (Policy → Trust/Permission → Redaction)
+// y deja bloque MISSION_* en el Audit Ledger. Parada: veto → halted, fallo → failed.
+app.post("/api/kernel/mission/execute", async (req, res) => {
+  const goal = typeof req.body?.goal === "string" ? req.body.goal.trim() : "";
+  const paramsByTool = (req.body?.params && typeof req.body.params === "object") ? req.body.params : {};
+  if (!goal) {
+    return res.status(400).json({ error: "goal es requerido." });
+  }
+  try {
+    const result = await executeMission({
+      goal,
+      paramsByTool,
+      source: "api",
+      dispatch: executeWebTool,
+    });
+    const httpStatus = result.status === "completed" ? 200 : result.status === "halted" ? 403 : 422;
+    res.status(httpStatus).json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Mission execution failed" });
+  }
+});
+
 
 
 app.get("/api/llm/status", (_req, res) => {
@@ -1513,21 +1552,8 @@ app.post("/api/chat", async (req, res) => {
           } else {
             const toolStartedAt = Date.now();
             try {
-              if (name === "getSystemInfo") {
-                result = await getSystemInfo();
-              } else if (name === "getEleganceWisdom") {
-                result = getEleganceWisdom();
-              } else if (name === "calculateExpression") {
-                result = calculateExpression(args.expression as string);
-              } else if (name === "writeScratchpad") {
-                result = await writeScratchpad(args.title as string, args.content as string);
-              } else if (name === "readScratchpad") {
-                result = await readScratchpad(args.title as string);
-              } else if (name === "listScratchpads") {
-                result = await listScratchpads();
-              } else {
-                result = { error: "Unknown tool name." };
-              }
+              // Dispatcher único (misma fuente que /api/tools/execute y el Mission Runner)
+              result = await executeWebTool(name, args);
 
               const toolDurationMs = Math.max(1, Date.now() - toolStartedAt);
               const hasResultError = Boolean(result && typeof result === 'object' && 'error' in result);
