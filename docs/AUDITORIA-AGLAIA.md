@@ -310,6 +310,8 @@ toolCall → PolicyEngine.classify(args) → PolicyEngine.evaluate(sens vs capac
 
 **Segunda ola del port (commit `88c683f`):** `mission-compiler` + `capability-graph` también portados. `registerWebTools` registra nodos del grafo; `POST /api/kernel/mission/compile` (dry-run) y `GET /api/kernel/mission/graph` expuestos. En vivo: goal "writeScratchpad" → manifiesto válido (trust 87, rollback disponible), "runLocalCommand" → destructiva con `trustRequired: confirm`, goal inválido → error explícito. El linaje del kernel Tauri está ahora completo en la web salvo `planner` (reemplazado por el LLM real) y `tauri-bridge` (reemplazado por handlers Node).
 
+**Tercera ola — Mission Runner (commit `24ae965`):** las misiones ya se **ejecutan**. `executeMission()` compila → por paso: kernel guard → dispatcher real → outcome al Trust Engine → bloques `MISSION_*` en el ledger. Dispatcher único `executeWebTool()` compartido por `/api/tools/execute`, el chat y las misiones. `POST /api/kernel/mission/execute` responde 200/403/422 según completed/halted/failed. En vivo: misión real `completed` (48 ms), misión con `sk_live_` → `halted` "detenida por el Covenant", goal inválido → 422; audit chain válida con 16 bloques. La jerarquía AGLAIA OS (Planner→Policy→Permission→Runtime→Tools) está íntegra en la web.
+
 ### Para el objetivo "reutilizar con otra IA"
 El backend **ya está listo**: `LLM_PROVIDER=openai-compatible LLM_BASE_URL=http://localhost:11434/v1 LLM_MODEL=...` (o Gemini por defecto) cambia de cerebro sin tocar la UI. El motor local (GGUF + llama-server) incluso elimina la dependencia de APIs externas. Falta la parte de marca (`brand.ts`, tokens de color) solo si el objetivo es white-label visual.
 
