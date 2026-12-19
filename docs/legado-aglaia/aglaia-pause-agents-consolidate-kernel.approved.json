@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "workspaceIdentity": "9d78d61ceb2831f9e276fcb6946409e878948330f4b86536275e644cb7a06078",
+  "agentId": "main",
+  "authScope": "user.52864986845cdc72c5638c0374463867",
+  "proposalId": "evo-2026-06-28-aglaia-pause-agents-consolidate-kernel",
+  "signature": "aglaia-pause-agents-consolidate-kernel",
+  "status": "approved",
+  "archiveFileName": "aglaia-pause-agents-consolidate-kernel.md",
+  "archiveContentHash": "0b09c58454f6d072775201ba0b691ab93d1277f215bddb6bcfcb4617dbedad5c",
+  "claimedAt": "2026-09-02T06:46:05.673Z",
+  "hmac": "1fc9735a57468b02f25dd9caa69b9551566dbfbdc2bc97b29180a2c39a44f5b6"
+}

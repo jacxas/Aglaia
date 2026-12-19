@@ -1,0 +1,9 @@
+Snapshot inicial de AGLAIA OS (kernel local con Tauri)
+
+Copia de F:\Users\JACXAS\Desktop\proyectos\ia\ia tomada el 18/12/2026,
+sin node_modules ni src-tauri/target.
+
+Contiene el kernel TypeScript escrito en junio de 2026 (mission-compiler,
+trust-engine, execution-engine, policy-engine, agents y tools), el shell de
+escritorio Tauri y App.tsx.bak-20260818230251 (versión del 01/07/2026).
+Nada de esto existe en https://github.com/jacxas/Aglaia.

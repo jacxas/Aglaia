@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "workspaceIdentity": "9d78d61ceb2831f9e276fcb6946409e878948330f4b86536275e644cb7a06078",
+  "agentId": "main",
+  "authScope": "user.52864986845cdc72c5638c0374463867",
+  "proposalId": "evo-2026-06-29-aglaia-operational-validation",
+  "signature": "aglaia-operational-validation",
+  "status": "approved",
+  "archiveFileName": "aglaia-operational-validation.md",
+  "archiveContentHash": "6b1bf07d43063a8090ad4833e1c35d16adc35ed41eb2b7381c23d0cd9af28fac",
+  "claimedAt": "2026-09-02T06:46:05.639Z",
+  "hmac": "dabc37d0e633b851851597653f7cc131616b97f3d99321852fd5db972cf9850c"
+}

@@ -1,0 +1,18 @@
+# Dependencias
+node_modules/
+
+# Compilación de Rust (Tauri)
+src-tauri/target/
+
+# Build del frontend
+dist/
+
+# Entorno y secretos
+.env
+.env.*
+!.env.example
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+Desktop.ini
