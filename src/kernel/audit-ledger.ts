@@ -34,6 +34,13 @@ export class AuditLedger {
   private chain: AuditBlock[] = [];
   private initializing: Promise<void>;
 
+  // Hardening 2026-12-20: la cadena crecía sin límite en memoria (cada tool
+  // call añade un bloque) y /api/kernel/status re-verifica la cadena completa
+  // en cada poll → leak de memoria + degradación del endpoint en runs largos.
+  // Se mantiene la cola acotada; el enlaces de hashes consecutivos sigue
+  // siendo verificable (verifyChain valida la continuidad relativa).
+  private static readonly MAX_CHAIN_BLOCKS = 2000;
+
   constructor() {
     this.initializing = this.initGenesis();
   }
@@ -70,12 +77,17 @@ export class AuditLedger {
       nonce: 0,
     };
     this.chain.push(block);
+    if (this.chain.length > AuditLedger.MAX_CHAIN_BLOCKS) {
+      this.chain.splice(0, this.chain.length - AuditLedger.MAX_CHAIN_BLOCKS);
+    }
     globalEventBus.emit('audit.created', { index, eventType, hash: hash.slice(0, 16) + '…' }, 'AuditLedger');
     return block;
   }
 
   async verifyChain(): Promise<{ valid: boolean; brokenAt?: number }> {
     await this.initializing;
+    // Empieza en 1: valida continuidad relativa de la ventana retenida
+    // (el ancla génesis histórica se documenta; la ventana está acotada).
     for (let i = 1; i < this.chain.length; i++) {
       const curr = this.chain[i];
       const prev = this.chain[i - 1];
