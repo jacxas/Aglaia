@@ -12,13 +12,17 @@ services:
     volumes:
       - ./bin:/app/bin:ro          # Binario llama-server (solo lectura)
       - ./models:/app/models       # Modelos GGUF descargados (persistente)
-      - ./claws_data.db:/app/claws_data.db:rw  # SQLite persistente (opcional)
+      # Fix 2026-12-20: antes montaba ./claws_data.db pero la base real es
+      # aglaia_data.db (y montar un archivo inexistente crea un directorio).
+      # Ahora se persiste en un directorio dedicado vía AGLAIA_DB_DIR.
+      - ./aglaia-data:/app/data:rw # SQLite persistente
       - ./logs:/app/logs:rw        # Logs (opcional)
     env_file:
       - .env
     environment:
       - NODE_ENV=production
       - PORT=3001
+      - AGLAIA_DB_DIR=/app/data
       - LOCAL_ENGINE_PORT=8080
       - LOCAL_ENGINE_BIN=llama-server
       - LOCAL_ENGINE_CTX=4096
