@@ -1882,7 +1882,8 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
                           : theme === 'light'
                           ? 'bg-rose-50 border-rose-200 text-rose-800'
                           : 'bg-rose-950/25 border-rose-500/30 text-rose-300'
-                      }`}>
+                      }`}
+                    >
                       <span className="flex items-center gap-1.5 truncate">
                         {compactFeedback.status === 'success' ? (
                           <CheckCircle size={12} className="shrink-0" />
@@ -1917,7 +1918,8 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
                           key={log.id}
                           className={`flex items-start gap-2 border-b border-current/5 ${
                             isCompact ? 'pb-0.5' : 'pb-1'
-                          }`}>
+                          }`}
+                        >
                           <span className="text-orange-500 font-bold shrink-0">[{log.timestamp}]</span>
                           <span className={`px-1 rounded text-[9px] uppercase font-bold shrink-0 ${
                             log.type === 'tool' ? 'bg-blue-500/10 text-blue-400' :
