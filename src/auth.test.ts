@@ -16,10 +16,11 @@ function fakeReq(overrides: Partial<Pick<Request, "path" | "headers" | "body" | 
 }
 
 function fakeRes() {
-  const res: Partial<Response> & { statusCode: number; jsonBody: any; cookies: Record<string, any> } = {
+  const res: Partial<Response> & { statusCode: number; jsonBody: any; cookies: Record<string, any>; locals: Record<string, any> } = {
     statusCode: 200,
     jsonBody: undefined,
     cookies: {},
+    locals: {},
   };
   res.status = ((code: number) => {
     res.statusCode = code;
@@ -151,7 +152,8 @@ describe("login handler", () => {
     const res = fakeRes();
     login(fakeReq({ body: { key: KEY } }), res);
     expect(res.statusCode).toBe(200);
-    expect(res.jsonBody).toEqual({ ok: true });
+    // Sin AGLAIA_CREATOR_KEY definida, la clave de API es del Creador (operador único).
+    expect(res.jsonBody).toEqual({ ok: true, role: "creator" });
     const token = res.cookies[SESSION_COOKIE];
     expect(token).toMatch(/^[a-f0-9]{64}$/);
     expect(store.sessions.get(token)).toBeGreaterThan(Date.now());
@@ -184,11 +186,11 @@ describe("check handler", () => {
   it("reporta auth habilitada cuando hay clave", () => {
     const res = fakeRes();
     createCheckHandler(KEY)(fakeReq(), res);
-    expect(res.jsonBody).toEqual({ ok: true, authEnabled: true });
+    expect(res.jsonBody).toEqual({ ok: true, authEnabled: true, creatorEnabled: true });
   });
   it("reporta modo local sin clave", () => {
     const res = fakeRes();
     createCheckHandler("")(fakeReq(), res);
-    expect(res.jsonBody).toEqual({ ok: true, authEnabled: false });
+    expect(res.jsonBody).toEqual({ ok: true, authEnabled: false, creatorEnabled: false });
   });
 });
