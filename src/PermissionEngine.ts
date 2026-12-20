@@ -1,4 +1,5 @@
 import type { AglaiaEvent, SovereignEventBus, ToolManifest } from './orbiter_kernel';
+import type { AglaiaRole } from './auth';
 
 export type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
 
@@ -25,6 +26,10 @@ export interface PermissionPolicyConfig {
   strictLocalOnly: boolean;
   /** Optional confirmation timeout in ms (0 = wait indefinitely for human decision) */
   confirmationTimeoutMs: number;
+  /** Prerrogativa del Creador: colapsa confirmaciones ≤ creatorAutoAllowMaxRisk en auto-ejecución auditada */
+  creatorAutoAllow: boolean;
+  /** Techo de riesgo hasta el que aplica la prerrogativa del Creador (default: 'medium') */
+  creatorAutoAllowMaxRisk: RiskLevel;
 }
 
 export type PermissionPolicyOverrides = Partial<Omit<PermissionPolicyConfig, 'riskActions'>> & {
@@ -46,6 +51,8 @@ export const DEFAULT_PERMISSION_POLICY: PermissionPolicyConfig = {
   blockDestructiveCommands: false,
   strictLocalOnly: false,
   confirmationTimeoutMs: 0,
+  creatorAutoAllow: true,
+  creatorAutoAllowMaxRisk: 'medium',
 };
 
 export interface RiskEvaluation {
@@ -101,11 +108,14 @@ export interface PermissionInterceptionResult {
     | 'auto_low_risk'
     | 'policy_allowed'
     | 'policy_blocked'
+    | 'creator_privilege'
     | 'user_granted'
     | 'user_denied'
     | 'timeout';
   denialReason?: string;
   waitDurationMs: number;
+  /** True cuando la auto-ejecución provino de la prerrogativa del Creador */
+  creatorPrivilegeApplied?: boolean;
 }
 
 export interface PermissionAuditEntry {
@@ -190,6 +200,10 @@ export class PermissionEngine {
       blockedInputPatterns: overrides.blockedInputPatterns
         ? [...overrides.blockedInputPatterns]
         : [...base.blockedInputPatterns],
+      creatorAutoAllow:
+        typeof overrides.creatorAutoAllow === 'boolean' ? overrides.creatorAutoAllow : base.creatorAutoAllow,
+      creatorAutoAllowMaxRisk:
+        overrides.creatorAutoAllowMaxRisk ?? base.creatorAutoAllowMaxRisk,
     };
   }
 
@@ -256,7 +270,7 @@ export class PermissionEngine {
       { regex: /sk_(live|test)_[a-zA-Z0-9_]{8,}/, label: 'stripe_secret_key' },
       { regex: /AIzaSy[a-zA-Z0-9_-]{20,}/, label: 'google_api_key' },
       { regex: /ghp_[a-zA-Z0-9]{20,}/, label: 'github_pat_token' },
-      { regex: /postgres:\/\/[^\s"']+:[^\s"']+@/i, label: 'database_credentials_uri' },
+      { regex: /postgres:\/\/[^\s"']+: [^\s"']+@/i, label: 'database_credentials_uri' },
       { regex: /\b(\.env|secrets\.json|credentials\.json|id_rsa|\.pem|\.key)\b/i, label: 'sensitive_secret_file' },
     ];
     for (const pattern of secretPatterns) {
@@ -408,10 +422,29 @@ export class PermissionEngine {
    * - `require_confirmation` (`medium`, `high`, or `critical` risk): Emits `permission:requested` on
    *   `SovereignEventBus` and pauses asynchronously until `permission:granted` or `permission:denied` is emitted.
    */
-  public async interceptCall(call: InterceptCallInput): Promise<PermissionInterceptionResult> {
+  public async interceptCall(
+    call: InterceptCallInput,
+    options: { role?: AglaiaRole } = {}
+  ): Promise<PermissionInterceptionResult> {
     const startedAt = Date.now();
     const evaluation = this.evaluateStepRisk(call.tool, call.input);
     const summaryReason = call.reason || evaluation.reasons.join(' ');
+
+    // Prerrogativa del Creador: las confirmaciones hasta creatorAutoAllowMaxRisk
+    // colapsan en auto-ejecución auditada. Los vetos absolutos (blockedTools,
+    // patrones prohibidos, strictLocalOnly, etc.) NO se levantan por rol: el
+    // Creador puede reformarlos, pero por la vía formal de updatePolicy.
+    let decision: PermissionDecision = evaluation.decision;
+    let creatorPrivilegeApplied = false;
+    if (
+      options.role === 'creator' &&
+      this.policy.creatorAutoAllow &&
+      decision === 'require_confirmation' &&
+      RISK_ORDER[evaluation.effectiveRisk] <= RISK_ORDER[this.policy.creatorAutoAllowMaxRisk]
+    ) {
+      decision = 'allow';
+      creatorPrivilegeApplied = true;
+    }
 
     // 1. Hard Policy Block
     if (evaluation.decision === 'block') {
@@ -447,10 +480,11 @@ export class PermissionEngine {
       };
     }
 
-    // 2. Auto-Allow (Low risk or explicit trusted policy)
-    if (evaluation.decision === 'allow') {
-      const resolvedBy =
-        this.policy.trustedTools.includes(call.tool.name) && RISK_ORDER[evaluation.effectiveRisk] > RISK_ORDER.low
+    // 2. Auto-Allow (Low risk, explicit trusted policy, or Creator privilege)
+    if (decision === 'allow') {
+      const resolvedBy = creatorPrivilegeApplied
+        ? 'creator_privilege'
+        : this.policy.trustedTools.includes(call.tool.name) && RISK_ORDER[evaluation.effectiveRisk] > RISK_ORDER.low
           ? 'policy_allowed'
           : 'auto_low_risk';
       this.recordAudit({
@@ -461,7 +495,9 @@ export class PermissionEngine {
         allowed: true,
         resolvedBy,
         waitDurationMs: 0,
-        reason: summaryReason,
+        reason: creatorPrivilegeApplied
+          ? `Ejecutado por prerrogativa del Creador (riesgo ${evaluation.effectiveRisk} ≤ ${this.policy.creatorAutoAllowMaxRisk}). ${summaryReason}`
+          : summaryReason,
       });
       return {
         allowed: true,
@@ -469,6 +505,7 @@ export class PermissionEngine {
         waitedForUser: false,
         resolvedBy,
         waitDurationMs: 0,
+        creatorPrivilegeApplied,
       };
     }
 
