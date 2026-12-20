@@ -116,15 +116,19 @@ export async function realFsReadHandler(
 
   const abs = resolution.abs;
 
-  if (await isSymlinkEscaping(abs, workspacePath)) {
-    return { success: false, error: `Symlink '${input.filePath}' escapes the workspace.` };
-  }
-
+  // Hardening 2026-12-20: lstat + check ANTES de leer. Un symlink preexistente
+  // que apunte fuera del workspace haría que readFile lo siguiera.
   let stat: fs.Stats;
   try {
     stat = await fs.promises.lstat(abs);
   } catch (err: any) {
     return { success: false, error: `File not found: ${err.message}` };
+  }
+
+  if (stat.isSymbolicLink()) {
+    if (await isSymlinkEscaping(abs, workspacePath)) {
+      return { success: false, error: `Symlink '${input.filePath}' escapes the workspace.` };
+    }
   }
 
   if (!stat.isFile()) {
@@ -241,12 +245,80 @@ export async function realFsWriteHandler(
     return { success: false, error: `Content too large (${Buffer.byteLength(content)} bytes, max ${MAX_READ_BYTES}).` };
   }
 
+  // Hardening 2026-12-20: un symlink preexistente que apunte fuera del
+  // workspace haría que writeFile lo siguiera. Mismo check que en read.
+  if (await isSymlinkEscaping(abs, workspacePath)) {
+    return { success: false, error: `Symlink '${input.filePath}' escapes the workspace.` };
+  }
+
   try {
     await fs.promises.mkdir(path.dirname(abs), { recursive: true });
     await fs.promises.writeFile(abs, content, 'utf8');
     return { success: true, bytesWritten: Buffer.byteLength(content) };
   } catch (err: any) {
     return { success: false, error: `Write failed: ${err.message}` };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// listDirectory — real handler (hardening 2026-12-20: la tool 'listDirectory'
+// estaba anunciada en el Tool Registry y el Capability Graph pero el dispatcher
+// no tenía implementación: "Unsupported tool").
+// ---------------------------------------------------------------------------
+
+const MAX_LIST_ENTRIES = 500;
+
+export async function realFsListHandler(
+  input: { dirPath: string },
+  context: { workspacePath?: string } | undefined
+): Promise<{ success: boolean; path?: string; entries?: Array<{ name: string; type: 'file' | 'directory' | 'other'; sizeBytes?: number }>; count?: number; error?: string }> {
+  const workspacePath = context?.workspacePath || process.cwd();
+  const resolution = resolveWorkspacePath(workspacePath, input.dirPath || '.');
+  if (resolution.ok === false) {
+    return { success: false, error: resolution.reason };
+  }
+
+  const abs = resolution.abs;
+
+  if (await isSymlinkEscaping(abs, workspacePath)) {
+    return { success: false, error: `Symlink '${input.dirPath}' escapes the workspace.` };
+  }
+
+  let stat: fs.Stats;
+  try {
+    stat = await fs.promises.lstat(abs);
+  } catch (err: any) {
+    return { success: false, error: `Directory not found: ${err.message}` };
+  }
+
+  if (!stat.isDirectory()) {
+    return { success: false, error: `Not a directory: '${input.dirPath}'.` };
+  }
+
+  try {
+    const dirents = await fs.promises.readdir(abs, { withFileTypes: true });
+    const entries: Array<{ name: string; type: 'file' | 'directory' | 'other'; sizeBytes?: number }> =
+      dirents.slice(0, MAX_LIST_ENTRIES).map((d) => {
+        const type: 'file' | 'directory' | 'other' = d.isFile() ? 'file' : d.isDirectory() ? 'directory' : 'other';
+        return { name: d.name, type };
+      });
+    // Tamaños best-effort para archivos (cap 500); sin stat para directorios.
+    for (const e of entries) {
+      if (e.type !== 'file') continue;
+      try {
+        e.sizeBytes = (await fs.promises.stat(path.join(abs, e.name))).size;
+      } catch {
+        // stat puede fallar por condiciones de carrera; se omite el tamaño.
+      }
+    }
+    return {
+      success: true,
+      path: input.dirPath || '.',
+      entries,
+      count: dirents.length,
+    };
+  } catch (err: any) {
+    return { success: false, error: `List failed: ${err.message}` };
   }
 }
 
