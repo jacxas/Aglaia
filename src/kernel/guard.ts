@@ -200,7 +200,7 @@ export async function guardToolCall(
     } else if (tool.risk === "high" && !autoApproveHighRisk) {
       // Hardening 2026-12-20: herramientas de riesgo ALTO (terminal, fs.write,
       // compactDatabase) ya NO se auto-aprueban silenciosamente sin canal de
-n      // confirmación. Fallan cerradas con motivo explícito.
+      // confirmación. Fallan cerradas con motivo explícito.
       allowed = false;
       evaluation.reason =
         `Riesgo ALTO requiere consentimiento explícito. ` +
