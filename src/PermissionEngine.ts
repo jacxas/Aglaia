@@ -270,7 +270,7 @@ export class PermissionEngine {
       { regex: /sk_(live|test)_[a-zA-Z0-9_]{8,}/, label: 'stripe_secret_key' },
       { regex: /AIzaSy[a-zA-Z0-9_-]{20,}/, label: 'google_api_key' },
       { regex: /ghp_[a-zA-Z0-9]{20,}/, label: 'github_pat_token' },
-      { regex: /postgres:\/\/[^\s"']+: [^\s"']+@/i, label: 'database_credentials_uri' },
+      { regex: /postgres:\/\/[^\s"']+:[^\s"']+@/i, label: 'database_credentials_uri' },
       { regex: /\b(\.env|secrets\.json|credentials\.json|id_rsa|\.pem|\.key)\b/i, label: 'sensitive_secret_file' },
     ];
     for (const pattern of secretPatterns) {
