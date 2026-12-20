@@ -12,6 +12,14 @@ import { TOOL_REGISTRY, OrbiterCore } from "./src/orbiter";
 import { analyzeAgentLogs } from "./src/logAnalytics";
 import { getLlmStatus, callOpenAICompatibleChat, OpenAIMessage, OpenAIToolDeclaration } from "./src/llmProvider";
 import { startTelegramBridge, getTelegramStatus, sendTelegramConfirmation } from "./src/telegramBridge";
+
+// Reconocimiento del Creador: identidad, prerrogativas y política viva
+import {
+  loadCreatorConfig,
+  attachRoleResolution,
+  buildSystemPrompt,
+} from "./src/creator";
+import { registerCreatorRoutes } from "./src/creatorRoutes";
 import { fetchManifest, listCachedModels, downloadWithResume } from "./src/modelLoader";
 import { localEngine } from "./src/engineManager";
 import {
@@ -63,15 +71,25 @@ app.use(express.json());
 // --- AUTH (bloqueador P0 de la auditoría): /api/** protegido si AGLAIA_API_KEY está definida ---
 const AGLAIA_API_KEY = process.env.AGLAIA_API_KEY?.trim() || "";
 const authStore = createAuthStore();
+// --- Reconocimiento del Creador ---
+// AGLAIA_CREATOR_KEY: clave del Creador (si no se define, la AGLAIA_API_KEY es del Creador).
+// AGLAIA_CREATOR_NAME: trato nobiliario (default: "su Creador").
+// AGLAIA_CREATOR_CHAT_ID: chat de Telegram reconocido como Creador.
+const creatorConfig = loadCreatorConfig();
 
 app.get("/healthz", (_req, res) => {
   res.json({ ok: true, auth: Boolean(AGLAIA_API_KEY), uptime: process.uptime() });
 });
-app.post("/api/auth/login", createLoginHandler(AGLAIA_API_KEY, authStore));
-app.use(createAuthMiddleware(AGLAIA_API_KEY, authStore));
+app.post("/api/auth/login", createLoginHandler(AGLAIA_API_KEY, authStore, creatorConfig.key));
+app.use(createAuthMiddleware(AGLAIA_API_KEY, authStore, creatorConfig.key));
+// Resolución de rol (sesión de auth o cookie del Sello) para todo /api/**.
+app.use(attachRoleResolution(creatorConfig));
 // El check va DESPUÉS del middleware a propósito: es la sonda que el frontend
 // usa para detectar el bloqueo (401 → pantalla de desbloqueo).
-app.get("/api/auth/check", createCheckHandler(AGLAIA_API_KEY));
+app.get("/api/auth/check", createCheckHandler(AGLAIA_API_KEY, creatorConfig.key));
+
+// --- Dominio soberano del Creador (/api/creator/**) ---
+registerCreatorRoutes(app, { config: creatorConfig, authStore, apiKeyConfigured: Boolean(AGLAIA_API_KEY) });
 
 // --- HEALERS DESHABILITADOS POR DEFECTO (P0 #3 del informe) ---
 // autoheal/codeheal/business-heal escriben archivos del repo y ejecutan tsc.
@@ -97,6 +115,14 @@ if (AGLAIA_API_KEY) {
   console.log("🔐 Auth activa: /api/** protegido con AGLAIA_API_KEY (cookie de sesión o Authorization: Bearer).");
 } else {
   console.log("⚠️  AGLAIA_API_KEY no definida: modo local, /api/** SIN autenticación. Definila antes de exponer el puerto.");
+}
+if (creatorConfig.key) {
+  console.log(`👑 Sello del Creador activo (AGLAIA_CREATOR_KEY). Trato: "${creatorConfig.name}".`);
+} else {
+  console.log('👑 Sin AGLAIA_CREATOR_KEY: la clave de API identifica al Creador (operador único).');
+}
+if (creatorConfig.telegramChatId !== null) {
+  console.log(`👑 Telegram del Creador vinculado: chat ${creatorConfig.telegramChatId}.`);
 }
 
 // --- KERNEL PORT (AGLAIA OS Tauri jun-2026 → web): manifiestos + guard de herramientas ---
@@ -1305,7 +1331,8 @@ app.post("/api/chat", async (req, res) => {
   const useGoogleSearch = enableGoogleSearch !== false;
   const turnStartedAt = Date.now();
   try {
-    const systemPrompt = AGLAIA_PROMPT;
+    // El rol resuelto (auth o Sello del Creador) eleva el prompt de Aglaia.
+    const systemPrompt = buildSystemPrompt(AGLAIA_PROMPT, res.locals.aglaiaRole, creatorConfig);
 
     // Save User message to SQLite DB
     const userMsgId = `user-${Date.now()}`;
@@ -1732,6 +1759,9 @@ async function bootstrap() {
     console.log(`🦞 Aglaia backend ready and running at http://localhost:${PORT}`);
     const telegramSessions = new Map<number, Array<{ sender: "user" | "assistant"; text: string }>>();
     startTelegramBridge({
+      creatorChatId: creatorConfig.telegramChatId,
+      creatorName: creatorConfig.name,
+      whitelistOnly: process.env.AGLAIA_TELEGRAM_WHITELIST === "1",
       getStatusText: () => {
         const llm = getLlmStatus();
         return `Aglaia operativa.\nProveedor LLM: ${llm.provider} (${llm.model})\nConfigurado: ${llm.configured ? "Sí" : "No"}`;
@@ -1739,9 +1769,11 @@ async function bootstrap() {
       onClear: async (chatId) => {
         telegramSessions.delete(chatId);
       },
-      onMessage: async (chatId, text, username) => {
+      onMessage: async (chatId, text, _username) => {
+        // El puente ya compone el mensaje (sello del Creador o @username):
+        // aquí viaja tal cual al oráculo.
         const history = telegramSessions.get(chatId) || [];
-        const userMessage = username ? `[Telegram @${username}] ${text}` : text;
+        const userMessage = text;
         const resp = await fetch(`http://127.0.0.1:${PORT}/api/chat`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },

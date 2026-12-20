@@ -17,6 +17,7 @@ Aglaia no es otro chat. Es una consola: responde con tono de conserje aristocrá
 | Motor local | `src/engineManager.ts` — `llama-server` embebido, sin Ollama |
 | Descarga | `src/modelLoader.ts` — manifiesto + `Range` + SHA-256 + reanudación |
 | Telegram | `src/telegramBridge.ts` — long-polling, memoria por `chat_id`, confirmaciones `callback_query` |
+| Creador | `src/creator.ts` + `src/creatorRoutes.ts` — Sello del Creador, roles `creator/user/guest`, prerrogativas y política viva |
 
 ## Arranque rápido
 
@@ -117,6 +118,30 @@ AGLAIA_REAL_HANDLERS=1
 ### Planificador con LLM
 
 El planner se activa automáticamente cuando `LLM_PROVIDER` o `GEMINI_API_KEY` están configurados. Si no hay LLM disponible, usa `heuristicFallback`.
+
+## Reconocimiento del Creador
+
+Aglaia puede reconocer a su creador y darle prerrogativas exclusivas.
+
+### Cómo se presenta el Creador
+
+1. **Pantalla de desbloqueo / Sello del Creador (web)**: defina `AGLAIA_CREATOR_KEY` en `.env`. En el encabezado de la UI aparece el botón "Sello del Creador": ingrese esa clave y Aglaia lo reconocerá (cookie HttpOnly de 7 días). Alternativa: `POST /api/creator/present { "key": "..." }`.
+2. **Fallback de operador único**: si no define `AGLAIA_CREATOR_KEY`, quien ingrese con `AGLAIA_API_KEY` es tratado como Creador (despliegue local monousuario).
+3. **Telegram**: defina `AGLAIA_CREATOR_CHAT_ID` con el chat ID de su bot (envíe `/start` al bot y vea los logs, o use @userinfobot). Su chat recibe el sello automáticamente y puede usar el comando `/poder`. Con `AGLAIA_TELEGRAM_WHITELIST=1`, ningún otro chat recibe respuesta.
+
+### Qué gana el Creador
+
+| Prerrogativa | Descripción |
+| --- | --- |
+| **Voz de linaje** | `/api/chat` y Telegram inyectan un addendum de prompt: Aglaia lo dirige como `AGLAIA_CREATOR_NAME` (default "su Creador"), le habla con franqueza sobre sus mecanismos y acepta órdenes de configuración como prerrogativa natural. |
+| **Auto-ejecución auditada** | `PermissionEngine.interceptCall(call, { role: "creator" })` colapsa las confirmaciones de riesgo ≤ `creatorAutoAllowMaxRisk` (default `medium`) en auto-ejecución, asentadas como `creator_privilege` en la auditoría. Los vetos absolutos (`blockedTools`, patrones prohibidos) siguen aplicándole: puede reformarlos, pero por la vía formal. |
+| **Política viva** | `GET /api/creator/policy` + `PUT /api/creator/policy` (riskActions, vetos, trustedTools, techo de auto-ejecución). Reset con `POST /api/creator/policy/reset`. Elevar el techo a `critical` exige arrancar con `AGLAIA_CREATOR_UNRESTRICTED=1`. |
+| **Auditoría soberana** | `GET /api/creator/audit` devuelve la traza completa de decisiones de permisos. |
+| **Autoridad sobre sesiones** | `POST /api/creator/sessions/revoke` revoca todas las sesiones abiertas excepto la propia. |
+
+El motor del Pacto (`getCovenantEngine()` en `src/creatorRoutes.ts`) es la instancia viva de `PermissionEngine` que gobierna `/api/creator/policy`; el kernel puede adjuntarla al `ReasonerEngine` para que la política reformada por el Creador gobierne también el loop cognitivo.
+
+Variables (`ver .env.example`): `AGLAIA_CREATOR_KEY`, `AGLAIA_CREATOR_NAME`, `AGLAIA_CREATOR_CHAT_ID`, `AGLAIA_CREATOR_UNRESTRICTED`, `AGLAIA_TELEGRAM_WHITELIST`.
 
 ## CI
 

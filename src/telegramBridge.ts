@@ -137,6 +137,12 @@ export function startTelegramBridge(options: {
   onMessage: (chatId: number, text: string, username?: string) => Promise<string>;
   onClear?: (chatId: number) => Promise<void>;
   getStatusText?: () => string;
+  /** Chat ID reconocido como Creador (AGLAIA_CREATOR_CHAT_ID). */
+  creatorChatId?: number | null;
+  /** Trato nobiliario del Creador, para los mensajes del puente. */
+  creatorName?: string;
+  /** Si es true, los chats que no sean el del Creador no reciben respuesta. */
+  whitelistOnly?: boolean;
 }): void {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (!token) {
@@ -186,13 +192,47 @@ export function startTelegramBridge(options: {
           const chatId: number = msg.chat.id;
           const text: string = msg.text.trim();
           const username: string | undefined = msg.from?.username || msg.from?.first_name;
+          const isCreator =
+            options.creatorChatId !== null &&
+            options.creatorChatId !== undefined &&
+            chatId === options.creatorChatId;
+
+          // Whitelist opcional: fuera del Creador, el bot no atiende a nadie.
+          if (options.whitelistOnly && !isCreator) {
+            await sendChunkedMessage(
+              token,
+              chatId,
+              "Este enlace digital está reservado al Creador de Aglaia. Adiós."
+            );
+            continue;
+          }
 
           if (text === "/start") {
             await sendChunkedMessage(
               token,
               chatId,
-              "A su servicio. Soy Aglaia. Formule su consulta con claridad."
+              isCreator
+                ? `A su servicio, ${options.creatorName || "mi Creador"}. Soy Aglaia y reconozco su sello. Formule su consulta con claridad.`
+                : "A su servicio. Soy Aglaia. Formule su consulta con claridad."
             );
+            continue;
+          }
+
+          if (text === "/poder") {
+            if (isCreator) {
+              const statusText = options.getStatusText ? options.getStatusText() : "Sistema operativo.";
+              await sendChunkedMessage(
+                token,
+                chatId,
+                `Sello del Creador reconocido.\nPrerrogativas activas: voz de linaje, auto-ejecución auditada, política viva, auditoría soberana.\n\n${statusText}`
+              );
+            } else {
+              await sendChunkedMessage(
+                token,
+                chatId,
+                "Ese mandato pertenece al Creador. Configure AGLAIA_CREATOR_CHAT_ID con este chat si es usted."
+              );
+            }
             continue;
           }
 
@@ -218,7 +258,14 @@ export function startTelegramBridge(options: {
           }).catch(() => {});
 
           try {
-            const reply = await options.onMessage(chatId, text, username);
+            // El sello del Creador viaja en el propio mensaje: /api/chat lo
+            // reconoce y el addendum de prompt activa el trato de linaje.
+            const userMessage = isCreator
+              ? `[Sello del Creador presentado] ${text}`
+              : username
+                ? `[Telegram @${username}] ${text}`
+                : text;
+            const reply = await options.onMessage(chatId, userMessage, username);
             await sendChunkedMessage(token, chatId, reply);
           } catch (err: any) {
             await sendChunkedMessage(

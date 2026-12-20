@@ -21,15 +21,38 @@ export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_LOGIN_ATTEMPTS = 10;
 export const LOGIN_WINDOW_MS = 60_000;
 
+/** Rol del solicitante. 'guest' = sin credenciales (modo local abierto). */
+export type AglaiaRole = "creator" | "user" | "guest";
+
 export interface AuthStore {
   /** token de sesión → timestamp de expiración */
   sessions: Map<string, number>;
+  /** token de sesión → rol asignado en el login (paralelo a sessions) */
+  roles: Map<string, AglaiaRole>;
   /** ip → contador de intentos fallidos con ventana */
   attempts: Map<string, { count: number; resetAt: number }>;
 }
 
 export function createAuthStore(): AuthStore {
-  return { sessions: new Map(), attempts: new Map() };
+  return { sessions: new Map(), roles: new Map(), attempts: new Map() };
+}
+
+/**
+ * Resuelve el rol que corresponde a una clave presentada.
+ *  - Si hay clave de Creador: matchea creator → 'creator', matchea api → 'user'.
+ *  - Si NO hay clave de Creador (operador único): la clave de API es del Creador.
+ */
+export function resolveRoleForKey(
+  apiKey: string,
+  creatorKey: string,
+  candidate: string
+): AglaiaRole | null {
+  if (!candidate) return null;
+  if (creatorKey && timingSafeEqualStrings(candidate, creatorKey)) return "creator";
+  if (apiKey && timingSafeEqualStrings(candidate, apiKey)) {
+    return creatorKey ? "user" : "creator";
+  }
+  return null;
 }
 
 /** Comparación en tiempo constante para no filtrar la clave por timing. */
@@ -60,13 +83,15 @@ function isValidSession(store: AuthStore, token: string | null): boolean {
   if (!expiresAt) return false;
   if (expiresAt <= Date.now()) {
     store.sessions.delete(token);
+    store.roles.delete(token);
     return false;
   }
   return true;
 }
 
-/** Middleware que protege /api/** (excepto /api/auth/login) cuando hay clave configurada. */
-export function createAuthMiddleware(apiKey: string, store: AuthStore) {
+/** Middleware que protege /api/** (excepto /api/auth/login) cuando hay clave configurada.
+ *  Al autenticar, marca res.locals.aglaiaRole con el rol del solicitante. */
+export function createAuthMiddleware(apiKey: string, store: AuthStore, creatorKey = "") {
   return (req: Request, res: Response, next: NextFunction): void => {
     const p = req.path || "";
 
@@ -80,9 +105,16 @@ export function createAuthMiddleware(apiKey: string, store: AuthStore) {
     if (!apiKey) return next();
 
     const bearer = extractBearer(req.headers);
-    if (bearer && timingSafeEqualStrings(bearer, apiKey)) return next();
+    if (bearer && timingSafeEqualStrings(bearer, apiKey)) {
+      res.locals.aglaiaRole = resolveRoleForKey(apiKey, creatorKey, bearer);
+      return next();
+    }
 
-    if (isValidSession(store, extractSessionCookie(req.headers))) return next();
+    const sessionToken = extractSessionCookie(req.headers);
+    if (isValidSession(store, sessionToken)) {
+      res.locals.aglaiaRole = (sessionToken && store.roles.get(sessionToken)) || "user";
+      return next();
+    }
 
     res.status(401).json({
       error: "No autenticado. POST /api/auth/login { key } o header Authorization: Bearer <AGLAIA_API_KEY>.",
@@ -90,8 +122,10 @@ export function createAuthMiddleware(apiKey: string, store: AuthStore) {
   };
 }
 
-/** POST /api/auth/login — canjea la clave por una cookie de sesión HttpOnly. */
-export function createLoginHandler(apiKey: string, store: AuthStore) {
+/** POST /api/auth/login — canjea la clave por una cookie de sesión HttpOnly.
+ *  Con creatorKey definida: la clave del Creador marca la sesión como 'creator',
+ *  la clave de API como 'user'. Sin creatorKey, la clave de API es del Creador. */
+export function createLoginHandler(apiKey: string, store: AuthStore, creatorKey = "") {
   return (req: Request, res: Response): void => {
     if (!apiKey) {
       res.status(400).json({ error: "Auth no configurada: AGLAIA_API_KEY no está definida en el servidor." });
@@ -107,7 +141,8 @@ export function createLoginHandler(apiKey: string, store: AuthStore) {
     }
 
     const candidate = typeof req.body?.key === "string" ? req.body.key : "";
-    if (!candidate || !timingSafeEqualStrings(candidate, apiKey)) {
+    const role = resolveRoleForKey(apiKey, creatorKey, candidate);
+    if (!role) {
       const next = record && record.resetAt > now ? record : { count: 0, resetAt: now + LOGIN_WINDOW_MS };
       next.count += 1;
       store.attempts.set(ip, next);
@@ -118,19 +153,24 @@ export function createLoginHandler(apiKey: string, store: AuthStore) {
     store.attempts.delete(ip);
     const token = crypto.randomBytes(32).toString("hex");
     store.sessions.set(token, now + SESSION_TTL_MS);
+    store.roles.set(token, role);
     res.cookie(SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: "strict",
       path: "/",
       maxAge: SESSION_TTL_MS,
     });
-    res.json({ ok: true });
+    res.json({ ok: true, role });
   };
 }
 
 /** GET /api/auth/check — el frontend lo usa para saber si hay que desbloquear. */
-export function createCheckHandler(apiKey: string) {
+export function createCheckHandler(apiKey: string, creatorKey = "") {
   return (_req: Request, res: Response): void => {
-    res.json({ ok: true, authEnabled: Boolean(apiKey) });
+    res.json({
+      ok: true,
+      authEnabled: Boolean(apiKey),
+      creatorEnabled: Boolean(apiKey || creatorKey),
+    });
   };
 }
