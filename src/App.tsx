@@ -99,7 +99,7 @@ export default function App() {
       status: 'inactive',
       description: 'Acople el oráculo de Aglaia a sus canales de trabajo privados en Slack en modo socket seguro SocketMode.',
       tokenLabel: 'Slack Bot User OAuth Token (xoxb-...)',
-      tokenPlaceholder: '[REDACTED:slack_token]...',
+      tokenPlaceholder: 'xoxb-your-slack-bot-token...',
       helpLink: 'https://api.slack.com/apps',
       config: { token: '', secret: '', botName: 'Aglaia' }
     },
@@ -1481,7 +1481,8 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
                               : step.status === 'error'
                               ? theme === 'light' ? 'bg-rose-50 border-rose-200 text-rose-950' : 'bg-rose-950/20 border-rose-900/40 text-rose-200'
                               : theme === 'light' ? 'bg-amber-50 border-amber-200 text-amber-950 animate-pulse' : 'bg-amber-950/20 border-amber-900/40 text-amber-200 animate-pulse'
-                          }`}>
+                          }`}
+                        >
                           <div className="flex items-center justify-between font-mono text-[11px] font-bold border-b pb-1.5 border-current/10">
                             <span className="flex items-center gap-1 text-yellow-600 dark:text-yellow-500">
                               🛠️ {step.toolName}()
@@ -1683,7 +1684,8 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
                                 theme === 'light'
                                   ? 'bg-zinc-50 hover:bg-zinc-100 border-zinc-200 text-zinc-800 hover:border-zinc-300'
                                   : 'bg-slate-950/40 hover:bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                              }`}>
+                              }`}
+                            >
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-2 min-w-0">
                                   <FileText size={13} className="text-orange-500 shrink-0" />
