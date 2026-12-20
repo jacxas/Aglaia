@@ -3,6 +3,8 @@ export interface TelegramBridgeStatus {
   running: boolean;
   botUsername?: string;
   lastError?: string;
+  /** Nº de chats autorizados. null = allow-list sin configurar (acepta todos, con warning). */
+  allowedChatsConfigured: boolean;
 }
 
 let isRunning = false;
@@ -10,12 +12,43 @@ let botUsername: string | undefined;
 let lastError: string | undefined;
 let stopRequested = false;
 
+// Hardening 2026-12-20 (P1): sin allow-list, CUALQUIER persona que descubra el
+// bot (el token se filtra fácilmente por reenvío de updates/typos) puede
+// conversar con Aglaia y consumir tu cuota de Gemini / ejecutar tools.
+// Configurar AGLAIA_TELEGRAM_ALLOWED_CHATS="123456789,987654321" (IDs de chat
+// autorizados; se pueden obtener con getUpdates). Si no está definida, el
+// bridge sigue aceptando todos pero queda marcado en /api/telegram/status.
+let allowedChatIds: Set<number> | null = null;
+const warnedChats = new Set<number>();
+
+export function getAllowedChatIds(): Set<number> | null {
+  if (allowedChatIds !== null) return allowedChatIds;
+  const raw = process.env.AGLAIA_TELEGRAM_ALLOWED_CHATS?.trim() || "";
+  if (!raw) return null;
+  allowedChatIds = new Set(
+    raw.split(",").map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n !== 0)
+  );
+  return allowedChatIds;
+}
+
+function isChatAllowed(chatId: number): boolean {
+  const allowed = getAllowedChatIds();
+  if (!allowed || allowed.size === 0) return true;
+  if (allowed.has(chatId)) return true;
+  if (!warnedChats.has(chatId)) {
+    warnedChats.add(chatId);
+    console.warn(`[Telegram] Chat ${chatId} RECHAZADO: no está en AGLAIA_TELEGRAM_ALLOWED_CHATS.`);
+  }
+  return false;
+}
+
 export function getTelegramStatus(): TelegramBridgeStatus {
   return {
     enabled: Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim()),
     running: isRunning,
     botUsername,
     lastError,
+    allowedChatsConfigured: Boolean(process.env.AGLAIA_TELEGRAM_ALLOWED_CHATS?.trim()),
   };
 }
 
@@ -152,6 +185,16 @@ export function startTelegramBridge(options: {
     return;
   }
 
+  const allowed = getAllowedChatIds();
+  if (!allowed || allowed.size === 0) {
+    console.warn(
+      "⚠️  [Telegram] AGLAIA_TELEGRAM_ALLOWED_CHATS no definida: el bot responderá a CUALQUIER chat " +
+      "que lo encuentre (consume tu cuota de Gemini). Configúrala con los chat IDs autorizados."
+    );
+  } else {
+    console.log(`[Telegram] Allow-list activa: ${allowed.size} chat(s) autorizado(s).`);
+  }
+
   stopRequested = false;
   isRunning = true;
   lastError = undefined;
@@ -182,6 +225,11 @@ export function startTelegramBridge(options: {
 
           const cq = update.callback_query;
           if (cq) {
+            // Callbacks (approve/deny) solo del chat donde se pidieron.
+            const cqChatId = cq.message?.chat?.id;
+            if (cqChatId && !isChatAllowed(cqChatId)) {
+              continue;
+            }
             await handleCallbackQuery(token, cq);
             continue;
           }
@@ -190,6 +238,7 @@ export function startTelegramBridge(options: {
           if (!msg?.text || !msg?.chat?.id) continue;
 
           const chatId: number = msg.chat.id;
+          if (!isChatAllowed(chatId)) continue;
           const text: string = msg.text.trim();
           const username: string | undefined = msg.from?.username || msg.from?.first_name;
           const isCreator =

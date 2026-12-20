@@ -10,7 +10,7 @@ Aglaia no es otro chat. Es una consola: responde con tono de conserje aristocrá
 |---|---|
 | Frontend | React 19 · Vite 6 · Tailwind 4 · motion · d3 · Recharts |
 | Backend | Express (`server.ts`) · `@google/genai` (Gemini) · OpenAI-compatible |
-| Datos | SQLite (`sqlite3`) |
+| Datos | SQLite (`node:sqlite`) |
 | Permisos | `src/PermissionEngine.ts` — riesgo `low→critical` con decisión `allow / confirm / block` |
 | Embeddings | `src/embeddingProvider.ts` — Ollama/OpenAI-compatible, Gemini `text-embedding-004`, char-frequency fallback |
 | Planificación | `src/llmPlanner.ts` — LLM-backed execution planning con heuristic fallback |
@@ -97,23 +97,18 @@ LLM_EMBEDDING_MODEL=nomic-embed-text
 
 ### Handlers reales de escritorio
 
-En `server.ts`, arriba de todo:
-
-```ts
-import './src/orbiterKernelExtensions';
-import { patchDesktopAgentWithRealHandlers } from './src/desktopHandlers';
-
-const desktopAgent = new DesktopAgent();
-if (process.env.AGLAIA_REAL_HANDLERS === '1') {
-  patchDesktopAgentWithRealHandlers(desktopAgent);
-}
-```
-
-Y en `.env`:
+Ya están integrados en el dispatcher (`executeWebTool` → `executeRealDesktopTool`).
+Solo hace falta activarlos en `.env` — todo path queda encerrado en el workspace:
 
 ```bash
 AGLAIA_REAL_HANDLERS=1
+# Opcional: dónde vive el workspace sandboxeado (default: ./aglaia-workspace)
+# AGLAIA_WORKSPACE_DIR=/ruta/absoluta/al/workspace
 ```
+
+Tools activables así: `desktop.fs.read`, `desktop.fs.write`, `desktop.terminal.execute`,
+`readTextFile`, `writeTextFile`, `runLocalCommand`, `listDirectory`.
+Sin el flag fallan cerradas con motivo explícito.
 
 ### Planificador con LLM
 
@@ -152,6 +147,20 @@ El proyecto usa GitHub Actions con 2 jobs:
 
 Los runs duplicados para el mismo ref se cancelan automáticamente.
 
+## Hardening (auditoría 2026-12-20)
+
+Informe completo en [`docs/AUDITORIA-2026-12-20.md`](./docs/AUDITORIA-2026-12-20.md). Resumen:
+
+- **Bypass de clasificación cerrado**: declarar `sensitivity:"PUBLIC"` en los args ya NO baja la clasificación real del kernel (se toma siempre el nivel más fuerte).
+- **Riesgo ALTO exige consentimiento**: `compactDatabase`, `runLocalCommand`, `desktop.terminal.execute` ya no se auto-aprueban sin canal humano. Opt-in para labs: `AGLAIA_AUTOAPPROVE_HIGH_RISK=1` o confirmación por Telegram.
+- **Llamadas internas autenticadas**: el loop de chat y el bridge de Telegram ya no reciben 401 cuando `AGLAIA_API_KEY` está definida.
+- **Telegram con allow-list**: `AGLAIA_TELEGRAM_ALLOWED_CHATS="id1,id2"` — sin ella el bot responde a cualquiera (warning en arranque).
+- **SSRF guard en descargas de modelos**: hosts privados/loopback bloqueados; el `HF_TOKEN` solo viaja a `huggingface.co` real (antes `endsWith` aceptaba dominios falsos).
+- **Secretos redactados también en logs** de ejecución de tools.
+- **SQL Browser en conexión readOnly** a nivel de motor SQLite (defensa en profundidad).
+- **Audit Ledger acotado** (2.000 bloques) para evitar leak en runs largos.
+- **`sqlite3` eliminado** de dependencias (db usa `node:sqlite`); lockfile único (`package-lock.json`).
+
 ## Estructura
 
 ```
@@ -182,14 +191,14 @@ metadata.json             manifiesto de app (export de AI Studio Build)
 
 ## Estado
 
-Prototipo funcional con **tests automatizados** (25 casos: PermissionEngine, bordes, planner, engineManager, modelLoader).
+Prototipo funcional con **tests automatizados** (150 casos: kernel guard, policy, redaction, mission compiler/runner, auth, PermissionEngine, planner, engineManager, modelLoader + SSRF, handlers sandbox).
 
 Origen: export de **Google AI Studio Build**, reordenado y documentado por JACXAS.
 
 Pendiente para producto: autenticación multiusuario, rate limiting, empaquetado de escritorio y landing pública.
 
 ```bash
-npm test   # suite completa (25 tests)
+npm test   # suite completa (150 tests)
 npm run lint  # tsc --noEmit
 npm run build # vite + esbuild
 ```

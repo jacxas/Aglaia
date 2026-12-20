@@ -58,10 +58,72 @@ import {
 
 // Activa embeddings reales + planner con LLM (caen a fallback si no hay API key)
 import "./src/orbiterKernelExtensions";
-import { patchDesktopAgentWithRealHandlers } from "./src/desktopHandlers";
-import { DesktopAgent } from "./src/orbiter_kernel";
+import {
+  realFsReadHandler,
+  realFsWriteHandler,
+  realFsListHandler,
+  realTerminalExecuteHandler,
+} from "./src/desktopHandlers";
 
 dotenv.config();
+
+// Handlers reales de escritorio/terminal: opt-in vía AGLAIA_REAL_HANDLERS=1.
+// Fix 2026-12-20: antes se parcheaba una instancia DesktopAgent huérfana que
+// nunca se usaba (código muerto) y el dispatcher no podía ejecutar estas tools.
+// Ahora executeWebTool enruta directamente a los handlers sandboxeados.
+const REAL_HANDLERS_ENABLED = process.env.AGLAIA_REAL_HANDLERS === "1";
+const WORKSPACE_DIR = process.env.AGLAIA_WORKSPACE_DIR?.trim()
+  ? path.resolve(process.env.AGLAIA_WORKSPACE_DIR.trim())
+  : path.join(process.cwd(), "aglaia-workspace");
+
+function strArg(args: Record<string, unknown>, key: string): string {
+  const v = args?.[key];
+  return typeof v === "string" ? v : "";
+}
+
+/**
+ * Ejecuta una tool de escritorio con handlers reales. Todas pasan por el
+ * kernel guard ANTES de llegar aquí (Policy → Trust/Permission → Redaction).
+ * Si AGLAIA_REAL_HANDLERS != 1, fallan cerradas con motivo explícito.
+ */
+async function executeRealDesktopTool(toolName: string, args: Record<string, unknown>): Promise<unknown> {
+  if (!REAL_HANDLERS_ENABLED) {
+    throw new Error(
+      `Tool '${toolName}' requiere handlers reales. Arranca con AGLAIA_REAL_HANDLERS=1 ` +
+      `(fs/terminal sandboxeados al workspace: ${WORKSPACE_DIR}).`
+    );
+  }
+  const ctx = { workspacePath: WORKSPACE_DIR };
+  switch (toolName) {
+    case "desktop.fs.read":
+    case "readTextFile":
+      return await realFsReadHandler({ filePath: strArg(args, "filePath") }, ctx);
+    case "desktop.fs.write":
+    case "writeTextFile":
+      return await realFsWriteHandler(
+        { filePath: strArg(args, "filePath"), content: strArg(args, "content") },
+        ctx
+      );
+    case "listDirectory":
+      return await realFsListHandler({ dirPath: strArg(args, "dirPath") || "." }, ctx);
+    case "desktop.terminal.execute":
+    case "runLocalCommand":
+      return await realTerminalExecuteHandler(
+        {
+          command: strArg(args, "command"),
+          timeoutMs: typeof args?.timeoutMs === "number" ? args.timeoutMs : undefined,
+        },
+        ctx
+      );
+    default:
+      throw new Error(`Unsupported desktop tool '${toolName}'.`);
+  }
+}
+
+const REAL_DESKTOP_TOOLS = new Set([
+  "desktop.fs.read", "desktop.fs.write", "desktop.terminal.execute",
+  "readTextFile", "writeTextFile", "runLocalCommand", "listDirectory",
+]);
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -76,6 +138,18 @@ const authStore = createAuthStore();
 // AGLAIA_CREATOR_NAME: trato nobiliario (default: "su Creador").
 // AGLAIA_CREATOR_CHAT_ID: chat de Telegram reconocido como Creador.
 const creatorConfig = loadCreatorConfig();
+
+/**
+ * Headers para las llamadas HTTP internas del servidor a sí mismo
+ * (loop de chat openai-compatible → /api/tools/execute y bridge de Telegram
+ * → /api/chat). Fix 2026-12-20: sin esto, con AGLAIA_API_KEY definida las
+ * llamadas internas recibían 401 y se rompían el tool-calling y el bridge.
+ */
+function internalLoopbackHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (AGLAIA_API_KEY) headers["Authorization"] = `Bearer ${AGLAIA_API_KEY}`;
+  return headers;
+}
 
 app.get("/healthz", (_req, res) => {
   res.json({ ok: true, auth: Boolean(AGLAIA_API_KEY), uptime: process.uptime() });
@@ -289,6 +363,9 @@ const getEleganceWisdom = () => {
 
 const calculateExpression = (expression: string) => {
   try {
+    if (expression.length > 200) {
+      return "Error: Expression too long (max 200 characters).";
+    }
     if (!/^[0-9+\-*/().\s]+$/.test(expression)) {
       return "Error: Invalid characters in math expression.";
     }
@@ -577,6 +654,10 @@ const SENSITIVE_TOOLS = new Set(["writeScratchpad", "compactDatabase"]);
  * Valida argumentos y LANZA en caso de error (el caller decide cómo responder).
  */
 async function executeWebTool(toolName: string, args: Record<string, unknown>): Promise<unknown> {
+  // ── Tools de escritorio con handlers reales (sandbox al workspace) ──
+  if (REAL_DESKTOP_TOOLS.has(toolName)) {
+    return await executeRealDesktopTool(toolName, args);
+  }
   if (toolName === "getSystemInfo") {
     return await getSystemInfo();
   }
@@ -1436,7 +1517,7 @@ app.post("/api/chat", async (req, res) => {
             const toolStartedAt = Date.now();
             const toolResp = await fetch(`http://127.0.0.1:${PORT}/api/tools/execute`, {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: internalLoopbackHeaders(),
               body: JSON.stringify({ toolName: tc.name, args: tc.args || {}, source: "chat" }),
             });
             const toolResult = await toolResp.json();
@@ -1561,7 +1642,9 @@ app.post("/api/chat", async (req, res) => {
           const { name, args = {}, id } = call;
           let result: any;
           
-          await dbService.addAgentLog('tool', `Ejecutando rito '${name}' con parámetros: ${JSON.stringify(args)}`);
+          // Log con secretos redactados (hardening 2026-12-20: antes los args
+          // sin redactar podían acabar en agent_logs en texto plano).
+          await dbService.addAgentLog('tool', `Ejecutando rito '${name}' con parámetros: ${redactSecretsText(JSON.stringify(args)).output}`);
           steps.push({
             toolName: name,
             args: args,
@@ -1755,8 +1838,23 @@ async function bootstrap() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`🦞 Aglaia backend ready and running at http://localhost:${PORT}`);
+  // AGLAIA_HOST permite sobreescribir el bind (default 0.0.0.0 para contenedores/cloud).
+  // Aviso explícito si se expone públicamente sin auth (hardening 2026-12-20).
+  const HOST = process.env.AGLAIA_HOST?.trim() || "0.0.0.0";
+  if (HOST === "0.0.0.0" && !AGLAIA_API_KEY) {
+    console.log(
+      "⚠️  Bind 0.0.0.0 SIN AGLAIA_API_KEY: cualquier host de la red puede llamar /api/**. " +
+      "Define AGLAIA_API_KEY o usa AGLAIA_HOST=127.0.0.1 para modo local privado."
+    );
+  }
+
+  app.listen(PORT, HOST, () => {
+    console.log(`🦞 Aglaia backend ready at http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${PORT} (bound ${HOST})`);
+    console.log(
+      REAL_HANDLERS_ENABLED
+        ? `[desktop] handlers reales activos (AGLAIA_REAL_HANDLERS=1), workspace: ${WORKSPACE_DIR}`
+        : "[desktop] handlers reales desactivados (AGLAIA_REAL_HANDLERS no definida)."
+    );
     const telegramSessions = new Map<number, Array<{ sender: "user" | "assistant"; text: string }>>();
     startTelegramBridge({
       creatorChatId: creatorConfig.telegramChatId,
@@ -1776,7 +1874,7 @@ async function bootstrap() {
         const userMessage = text;
         const resp = await fetch(`http://127.0.0.1:${PORT}/api/chat`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: internalLoopbackHeaders(),
           body: JSON.stringify({
             message: userMessage,
             history,
@@ -1798,14 +1896,9 @@ async function bootstrap() {
       },
     });
 
-    // Activar handlers reales de escritorio (opt-in vía AGLAIA_REAL_HANDLERS=1)
-    const desktopAgent = new DesktopAgent();
-    if (process.env.AGLAIA_REAL_HANDLERS === "1") {
-      const { patched, skipped } = patchDesktopAgentWithRealHandlers(desktopAgent);
-      console.log(
-        `[desktop] handlers reales activados: patched=${patched.join(", ") || "—"} skipped=${skipped.join(", ") || "—"}`
-      );
-    }
+    // La integración de handlers reales se hace vía executeWebTool →
+    // executeRealDesktopTool (ver arriba). Ya no se parchea una instancia
+    // DesktopAgent huérfana que nunca se ejecutaba.
   });
 }
 

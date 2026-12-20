@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
+import dns from "dns";
 
 export interface ModelAdapterEntry {
   url: string;
@@ -8,6 +9,86 @@ export interface ModelAdapterEntry {
   sha256?: string;
   sizeBytes?: number;
   description?: string;
+}
+
+// ─── Hardening SSRF (2026-12-20) ───
+// Antes /api/models/manifest y /api/models/download aceptaban URL arbitrarias:
+// un caller autenticado podía hacer fetch a 169.254.169.254 (metadata cloud),
+// 127.0.0.1:<puerto interno> o rangos privados, y leer la respuesta. Además el
+// check del HF_TOKEN usaba endsWith("huggingface.co"), que acepta dominios
+// falsos como evilhuggingface.co (fuga de token).
+
+const ALLOW_PRIVATE_MODEL_HOSTS = process.env.AGLAIA_ALLOW_PRIVATE_MODEL_HOSTS === "1";
+
+function isPrivateIpv4(ip: string): boolean {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  if (a === 0 || a === 10 || a === 127) return true;           // 0.0.0.0/8, 10/8, loopback
+  if (a === 169 && b === 254) return true;                      // link-local (metadata cloud)
+  if (a === 172 && b >= 16 && b <= 31) return true;             // 172.16/12
+  if (a === 192 && b === 168) return true;                      // 192.168/16
+  if (a === 100 && b >= 64 && b <= 127) return true;            // CGNAT 100.64/10
+  return false;
+}
+
+function isPrivateIpv6(ip: string): boolean {
+  const lower = ip.toLowerCase();
+  if (lower === "::1" || lower === "::" || lower.startsWith("fc") || lower.startsWith("fd")) return true; // loopback, unspecified, ULA fc00::/7
+  if (lower.startsWith("fe8") || lower.startsWith("fe9") || lower.startsWith("fea") || lower.startsWith("feb")) return true; // link-local fe80::/10
+  // IPv4-mapped (::ffff:10.0.0.1)
+  const mapped = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(lower);
+  if (mapped) return isPrivateIpv4(mapped[1]);
+  return false;
+}
+
+/** Hostname de Hugging Face exacto o subdominio (NO sufijos falsables). */
+export function isHuggingFaceHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === "huggingface.co" || h.endsWith(".huggingface.co");
+}
+
+/**
+ * Valida que la URL sea http(s), sin userinfo y con hostname público.
+ * Resuelve DNS y bloquea IPs privadas/loopback/link-local. Lanza con motivo
+ * explícito. Override para laboratorios locales: AGLAIA_ALLOW_PRIVATE_MODEL_HOSTS=1.
+ */
+export async function assertPublicHttpUrl(rawUrl: string, label: string): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`${label}: URL inválida: ${rawUrl}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`${label}: solo se permiten esquemas http/https (recibido: ${parsed.protocol}).`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error(`${label}: URL con credenciales embebidas no permitida.`);
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!host) {
+    throw new Error(`${label}: URL sin hostname.`);
+  }
+  if (ALLOW_PRIVATE_MODEL_HOSTS) return parsed;
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".internal") || host.endsWith(".local")) {
+    throw new Error(`${label}: host interno bloqueado por seguridad SSRF (${host}). Usa AGLAIA_ALLOW_PRIVATE_MODEL_HOSTS=1 si es intencional.`);
+  }
+  let addresses: dns.LookupAddress[];
+  try {
+    addresses = await dns.promises.lookup(host, { all: true, verbatim: true });
+  } catch (err: any) {
+    throw new Error(`${label}: no se pudo resolver el hostname '${host}': ${err.message}`);
+  }
+  for (const addr of addresses) {
+    if (addr.family === 4 && isPrivateIpv4(addr.address)) {
+      throw new Error(`${label}: host privado bloqueado por seguridad SSRF (${host} → ${addr.address}).`);
+    }
+    if (addr.family === 6 && isPrivateIpv6(addr.address)) {
+      throw new Error(`${label}: host privado bloqueado por seguridad SSRF (${host} → ${addr.address}).`);
+    }
+  }
+  return parsed;
 }
 
 export interface ModelManifest {
@@ -52,13 +133,9 @@ export async function fetchManifest(manifestUrl?: string): Promise<ModelManifest
   }
 
   const headers: Record<string, string> = {};
-  let manifestHostname: string;
-  try {
-    manifestHostname = new URL(url).hostname;
-  } catch {
-    throw new Error(`URL inválida para manifest: ${url}`);
-  }
-  if (process.env.HF_TOKEN && manifestHostname.endsWith("huggingface.co")) {
+  await assertPublicHttpUrl(url, "Manifest");
+  const manifestHostname = new URL(url).hostname;
+  if (process.env.HF_TOKEN && isHuggingFaceHost(manifestHostname)) {
     headers["Authorization"] = `Bearer ${process.env.HF_TOKEN}`;
   }
 
@@ -99,6 +176,9 @@ export async function downloadWithResume(params: {
   } = params;
 
   const safeName = path.basename(filename);
+  if (safeName !== filename || safeName.startsWith(".")) {
+    throw new Error(`Filename inseguro para descarga de modelo: '${filename}'.`);
+  }
   const destPath = path.join(getModelsDir(), safeName);
   const partPath = `${destPath}.part`;
 
@@ -119,15 +199,11 @@ export async function downloadWithResume(params: {
     fs.unlinkSync(destPath);
   }
 
-  let downloadHostname: string;
-  try {
-    downloadHostname = new URL(url).hostname;
-  } catch {
-    throw new Error(`URL inválida para descarga: ${url}`);
-  }
+  await assertPublicHttpUrl(url, "Descarga");
+  const downloadHostname = new URL(url).hostname;
 
   const authHeaders: Record<string, string> = {};
-  if (process.env.HF_TOKEN && downloadHostname.endsWith("huggingface.co")) {
+  if (process.env.HF_TOKEN && isHuggingFaceHost(downloadHostname)) {
     authHeaders["Authorization"] = `Bearer ${process.env.HF_TOKEN}`;
   }
 

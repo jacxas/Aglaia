@@ -20,6 +20,9 @@ export const SESSION_COOKIE = "aglaia_session";
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_LOGIN_ATTEMPTS = 10;
 export const LOGIN_WINDOW_MS = 60_000;
+// Hardening 2026-12-20: el Map de sesiones crecía sin límite (una sesión por
+// login exitoso nunca se podaba salvo uso expirado). Se acota y se poda.
+export const MAX_SESSIONS = 1000;
 
 /** Rol del solicitante. 'guest' = sin credenciales (modo local abierto). */
 export type AglaiaRole = "creator" | "user" | "guest";
@@ -34,7 +37,33 @@ export interface AuthStore {
 }
 
 export function createAuthStore(): AuthStore {
-  return { sessions: new Map(), roles: new Map(), attempts: new Map() };
+  const store: AuthStore = { sessions: new Map(), roles: new Map(), attempts: new Map() };
+  // Poda periódica de sesiones expiradas (10 min) para acotar memoria.
+  const timer = setInterval(() => pruneExpiredSessions(store), 10 * 60 * 1000);
+  // No mantener el proceso vivo solo por el timer.
+  (timer as any).unref?.();
+  return store;
+}
+
+/** Elimina sesiones expiradas y, si sigue excediendo el cap, evicta las más viejas. */
+export function pruneExpiredSessions(store: AuthStore): number {
+  const now = Date.now();
+  let removed = 0;
+  for (const [token, expiresAt] of store.sessions) {
+    if (expiresAt <= now) {
+      store.sessions.delete(token);
+      store.roles.delete(token);
+      removed++;
+    }
+  }
+  while (store.sessions.size > MAX_SESSIONS) {
+    const oldest = [...store.sessions.entries()].sort((a, b) => a[1] - b[1])[0];
+    if (!oldest) break;
+    store.sessions.delete(oldest[0]);
+    store.roles.delete(oldest[0]);
+    removed++;
+  }
+  return removed;
 }
 
 /**
@@ -154,6 +183,7 @@ export function createLoginHandler(apiKey: string, store: AuthStore, creatorKey 
     const token = crypto.randomBytes(32).toString("hex");
     store.sessions.set(token, now + SESSION_TTL_MS);
     store.roles.set(token, role);
+    pruneExpiredSessions(store);
     res.cookie(SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: "strict",

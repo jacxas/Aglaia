@@ -10,7 +10,7 @@
  * y el estado del orbe se actualiza vía OrbRouter para /api/kernel/status.
  */
 import { globalEventBus } from "./event-bus";
-import { globalPolicyEngine, type SensitivityLevel } from "./policy-engine";
+import { globalPolicyEngine, strongestSensitivity, type SensitivityLevel } from "./policy-engine";
 import { globalRedactionEngine, SecretDetector } from "./redaction-engine";
 import { globalOrbRouter, type OrbVisualState } from "./orb-router";
 import {
@@ -45,6 +45,13 @@ export interface GuardOptions {
   confirm?: () => Promise<boolean>;
   /** Origen de la llamada (chat_tool | task_queue | openai_loop) para el audit trail. */
   source?: string;
+  /**
+   * Auto-aprobar REQUIRES_* en herramientas de riesgo ALTO sin canal de confirmación.
+   * Default: env AGLAIA_AUTOAPPROVE_HIGH_RISK=1. Hardening 2026-12-20: sin esto,
+   * cualquier cliente autenticado (o cualquiera en modo local abierto) podía
+   * ejecutar runLocalCommand/desktop.terminal.execute sin consentimiento humano.
+   */
+  autoApproveHighRisk?: boolean;
 }
 
 export interface GateResult {
@@ -127,7 +134,11 @@ export async function guardToolCall(
   // ─── 1. Clasificación de sensibilidad del contenido de los argumentos ───
   const argsText = JSON.stringify(params ?? {});
   const classification = globalPolicyEngine.classify(argsText);
-  const requested = (params?.sensitivity as SensitivityLevel) || classification.level;
+  // Hardening 2026-12-20: el caller puede declarar `sensitivity`, pero NUNCA
+  // puede bajar la clasificación real. Se toma siempre el nivel más fuerte
+  // entre lo declarado y lo detectado en los args.
+  const declared = typeof params?.sensitivity === "string" ? (params.sensitivity as SensitivityLevel) : undefined;
+  const requested = strongestSensitivity(declared, classification.level);
   const needsInternet = opts.needsInternet ?? false;
 
   // ─── 2. Policy Engine: hard gate por sensibilidad vs capacidad de la herramienta ───
@@ -174,6 +185,8 @@ export async function guardToolCall(
 
   let allowed = evaluation.verdict === "GRANTED";
 
+  const autoApproveHighRisk = opts.autoApproveHighRisk ?? (process.env.AGLAIA_AUTOAPPROVE_HIGH_RISK === "1");
+
   if (
     evaluation.verdict === "REQUIRES_CONSENT" ||
     evaluation.verdict === "REQUIRES_SPECIAL_CLEARANCE"
@@ -182,6 +195,18 @@ export async function guardToolCall(
       allowed = await opts.confirm();
       globalTrustEngine.recordUserOverride(toolId, allowed);
       await globalAuditLedger.append(allowed ? "KERNEL_CONSENT_GRANTED" : "KERNEL_CONSENT_DENIED", {
+        toolId, source, trustScore: evaluation.trustDecision?.trustScore ?? null, correlationId,
+      });
+    } else if (tool.risk === "high" && !autoApproveHighRisk) {
+      // Hardening 2026-12-20: herramientas de riesgo ALTO (terminal, fs.write,
+      // compactDatabase) ya NO se auto-aprueban silenciosamente sin canal de
+      // confirmación. Fallan cerradas con motivo explícito.
+      allowed = false;
+      evaluation.reason =
+        `Riesgo ALTO requiere consentimiento explícito. ` +
+        `Activa un canal de confirmación (Telegram chatId) o AGLAIA_AUTOAPPROVE_HIGH_RISK=1. ` +
+        `Motivo original: ${evaluation.reason}`;
+      await globalAuditLedger.append("KERNEL_CONSENT_REQUIRED", {
         toolId, source, trustScore: evaluation.trustDecision?.trustScore ?? null, correlationId,
       });
     } else {

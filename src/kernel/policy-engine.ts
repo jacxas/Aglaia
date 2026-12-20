@@ -23,13 +23,24 @@ export interface PolicyDecision {
   redactionRequired: boolean;
 }
 
-const SENSITIVITY_ORDER: Record<SensitivityLevel, number> = {
+export const SENSITIVITY_ORDER: Record<SensitivityLevel, number> = {
   PUBLIC: 0,
   INTERNAL: 1,
   PRIVATE: 2,
   SECRET: 3,
   CRITICAL: 4,
 };
+
+/**
+ * Devuelve el nivel MÁS sensible de los dos. El caller nunca puede bajar la
+ * clasificación declarando una sensibilidad menor (hardening 2026-12-20:
+ * antes un `params.sensitivity = "PUBLIC"` inyectado por el cliente anulaba
+ * la clasificación real y bypassaba el bloqueo CRITICAL).
+ */
+export function strongestSensitivity(a?: SensitivityLevel, b?: SensitivityLevel): SensitivityLevel {
+  if (a && b) return SENSITIVITY_ORDER[a] >= SENSITIVITY_ORDER[b] ? a : b;
+  return a ?? b ?? 'PUBLIC';
+}
 
 export class PolicyEngine {
 
@@ -42,8 +53,10 @@ export class PolicyEngine {
       ['CRITICAL', [
         /id_rsa/, /private_key/, /BEGIN RSA PRIVATE KEY/,
         /sk_live_[a-zA-Z0-9]+/, /ghp_[a-zA-Z0-9]{36}/,
-        /aws_secret_access_key/i
-      ], ['id_rsa / private_key', 'private_key', 'RSA PRIVATE KEY block', 'Stripe Live Secret Key', 'GitHub PAT', 'AWS Secret Key']],
+        /aws_secret_access_key/i,
+        /sk-ant-[A-Za-z0-9_-]{10,}/, /sk-proj-[A-Za-z0-9_-]{10,}/,
+        /AIza[A-Za-z0-9_-]{30,}/, /github_pat_[A-Za-z0-9_]{20,}/, /glpat-[A-Za-z0-9_-]{15,}/
+      ], ['id_rsa / private_key', 'private_key', 'RSA PRIVATE KEY block', 'Stripe Live Secret Key', 'GitHub PAT', 'AWS Secret Key', 'Anthropic API Key', 'OpenAI Project Key', 'Google API Key', 'GitHub fine-grained PAT', 'GitLab PAT']],
       ['SECRET', [
         /\.env\b/, /secrets\.json/, /credentials\.json/,
         /password\s*[:=]/i, /postgres:\/\//, /mongodb:\/\//

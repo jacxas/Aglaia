@@ -5,12 +5,14 @@
 FROM node:22-alpine AS base
 WORKDIR /app
 
-# Dependencias del sistema para compilar native modules (sqlite3) si es necesario
-RUN apk add --no-cache python3 make g++ curl ca-certificates
+# Fix 2026-12-20: sqlite3 fue eliminado de las dependencias (db.ts usa
+# node:sqlite, incluido en Node 22+), así que ya no se necesitan
+# python3/make/g++ para compilar módulos nativos.
+RUN apk add --no-cache curl ca-certificates
 
-# Instalar dependencias de Node (usa --ignore-scripts para evitar fallos de sqlite3 prebuild)
+# Instalar dependencias de Node (npm ci usa el lockfile — reproducible)
 COPY package.json package-lock.json ./
-RUN npm install --ignore-scripts
+RUN npm ci --ignore-scripts
 
 # Copiar código fuente
 COPY . .

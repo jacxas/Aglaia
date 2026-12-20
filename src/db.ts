@@ -4,7 +4,13 @@ import os from 'os';
 import { DatabaseSync } from 'node:sqlite';
 
 const DATA_FILE = path.join(process.cwd(), 'aglaia_data.json');
-const SQLITE_FILE = path.join(process.cwd(), 'aglaia_data.db');
+// AGLAIA_DB_DIR permite ubicar la base fuera del cwd (docker-compose monta un
+// volumen dedicado; fix 2026-12-20: antes compose montaba un fichero
+// 'claws_data.db' que ya no coincide con el nombre real de la base).
+const SQLITE_FILE = path.join(
+  process.env.AGLAIA_DB_DIR?.trim() ? path.resolve(process.env.AGLAIA_DB_DIR.trim()) : process.cwd(),
+  'aglaia_data.db'
+);
 
 export type AutoVacuumMode = 'NONE' | 'FULL' | 'INCREMENTAL';
 
@@ -186,6 +192,9 @@ export interface SqliteHealthReport {
 }
 
 let sqliteInstance: DatabaseSync | null = null;
+// Conexión readOnly dedicada para el Table Browser (ver executeReadOnlySqlQuery).
+// null = aún no intentada; undefined = driver sin soporte; DatabaseSync = activa.
+let readOnlyDbConn: DatabaseSync | null | undefined = null;
 const warmTableCache = new Set<string>();
 const healthHistoryBuffer: SqliteHealthSnapshot[] = [];
 const pageCacheTelemetry = {
@@ -1044,7 +1053,6 @@ export const dbService = {
     if (!trimmed) {
       throw new Error('SQL query cannot be empty.');
     }
-
     // Strip single-quoted string literals and comments to validate read-only semantics safely
     const strippedForCheck = trimmed
       .replace(/'([^']|'')*'/g, "''")
@@ -1076,7 +1084,21 @@ export const dbService = {
       throw new Error('Modifying PRAGMA settings is blocked in read-only query mode.');
     }
 
-    const stmt = db.prepare(trimmed);
+    // Defensa en profundidad (hardening 2026-12-20): además del bloqueo por
+    // regex de keywords, las queries del Table Browser corren en una conexión
+    // readOnly a nivel de motor SQLite. Si el driver no soporta la opción,
+    // cae a la conexión normal (manteniendo el bloqueo por regex).
+    let execDb: DatabaseSync = db;
+    if (readOnlyDbConn === null) {
+      try {
+        readOnlyDbConn = new DatabaseSync(SQLITE_FILE, { readOnly: true });
+      } catch {
+        readOnlyDbConn = undefined; // driver sin soporte readOnly: fallback
+      }
+    }
+    if (readOnlyDbConn) execDb = readOnlyDbConn;
+
+    const stmt = execDb.prepare(trimmed);
     const allRows = stmt.all() as Array<Record<string, unknown>>;
     const maxRows = 250;
     const truncated = allRows.length > maxRows;
@@ -1312,4 +1334,3 @@ function appendHealthSnapshot(db: DatabaseSync, eventLabel: string): SqliteHealt
   }
   return snapshot;
 }
-

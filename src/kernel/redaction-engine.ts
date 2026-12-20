@@ -65,6 +65,11 @@ export class SecretDetector {
     const secrets: [RegExp, string][] = [
       [/sk_live_[a-zA-Z0-9_]+/g, '<secret_removed:stripe_live>'],
       [/sk_test_[a-zA-Z0-9_]+/g, '<secret_removed:stripe_test>'],
+      [/sk-ant-[A-Za-z0-9_-]{10,}/g, '<secret_removed:anthropic_key>'],
+      [/sk-proj-[A-Za-z0-9_-]{10,}/g, '<secret_removed:openai_project_key>'],
+      [/AIza[A-Za-z0-9_-]{30,}/g, '<secret_removed:google_api_key>'],
+      [/github_pat_[A-Za-z0-9_]{20,}/g, '<secret_removed:github_finegrained_pat>'],
+      [/glpat-[A-Za-z0-9_-]{15,}/g, '<secret_removed:gitlab_pat>'],
       [/ghp_[a-zA-Z0-9]{36}/g, '<secret_removed:github_pat>'],
       [/xox[pborsa]-[0-9A-Za-z-]+/g, '<secret_removed:slack_token>'],
       [/AKIA[0-9A-Z]{16}/g, '<secret_removed:aws_key_id>'],
