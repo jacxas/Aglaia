@@ -18,6 +18,7 @@ import TaskQueuePanel from './components/TaskQueuePanel';
 import SqliteTableBrowser from './components/SqliteTableBrowser';
 import SqliteDatabaseHealth from './components/SqliteDatabaseHealth';
 import LocalEnginePanel from './components/LocalEnginePanel';
+import CreatorSeal from './components/CreatorSeal';
 import { AgentLog, GroundingSource, Integration, Message, Platform } from './types';
 import { analyzeAgentLogs, isRoutineHeartbeatLog } from './logAnalytics';
 
@@ -767,6 +768,9 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
           >
             {theme === 'light' ? '☀️ ALTA GAMA CLARA' : '🌌 OBSIDIANA DORADA'}
           </button>
+
+          {/* Sello del Creador: reconocimiento de identidad ante Aglaia */}
+          <CreatorSeal theme={theme} />
 
           <div className="flex space-x-6">
             <div className="text-right font-mono">

@@ -7,6 +7,8 @@ import {
   createCheckHandler,
   timingSafeEqualStrings,
   SESSION_COOKIE,
+  MAX_SESSIONS,
+  pruneExpiredSessions,
 } from "./auth";
 
 const KEY = "clave-de-prueba-123";
@@ -16,10 +18,11 @@ function fakeReq(overrides: Partial<Pick<Request, "path" | "headers" | "body" | 
 }
 
 function fakeRes() {
-  const res: Partial<Response> & { statusCode: number; jsonBody: any; cookies: Record<string, any> } = {
+  const res: Partial<Response> & { statusCode: number; jsonBody: any; cookies: Record<string, any>; locals: Record<string, any> } = {
     statusCode: 200,
     jsonBody: undefined,
     cookies: {},
+    locals: {},
   };
   res.status = ((code: number) => {
     res.statusCode = code;
@@ -151,7 +154,8 @@ describe("login handler", () => {
     const res = fakeRes();
     login(fakeReq({ body: { key: KEY } }), res);
     expect(res.statusCode).toBe(200);
-    expect(res.jsonBody).toEqual({ ok: true });
+    // Sin AGLAIA_CREATOR_KEY definida, la clave de API es del Creador (operador único).
+    expect(res.jsonBody).toEqual({ ok: true, role: "creator" });
     const token = res.cookies[SESSION_COOKIE];
     expect(token).toMatch(/^[a-f0-9]{64}$/);
     expect(store.sessions.get(token)).toBeGreaterThan(Date.now());
@@ -180,15 +184,35 @@ describe("login handler", () => {
   });
 });
 
+describe("session pruning", () => {
+  it("removes roles for expired and evicted sessions", () => {
+    const store = createAuthStore();
+    const expiredToken = "e".repeat(64);
+    store.sessions.set(expiredToken, Date.now() - 1);
+    store.roles.set(expiredToken, "creator");
+
+    for (let i = 0; i <= MAX_SESSIONS; i++) {
+      const token = String(i).padStart(64, "0");
+      store.sessions.set(token, Date.now() + 60_000);
+      store.roles.set(token, "user");
+    }
+
+    expect(pruneExpiredSessions(store)).toBe(2);
+    expect(store.sessions.size).toBe(MAX_SESSIONS);
+    expect(store.roles.has(expiredToken)).toBe(false);
+    expect(store.roles.has("0".repeat(64))).toBe(false);
+  });
+});
+
 describe("check handler", () => {
   it("reporta auth habilitada cuando hay clave", () => {
     const res = fakeRes();
     createCheckHandler(KEY)(fakeReq(), res);
-    expect(res.jsonBody).toEqual({ ok: true, authEnabled: true });
+    expect(res.jsonBody).toEqual({ ok: true, authEnabled: true, creatorEnabled: true });
   });
   it("reporta modo local sin clave", () => {
     const res = fakeRes();
     createCheckHandler("")(fakeReq(), res);
-    expect(res.jsonBody).toEqual({ ok: true, authEnabled: false });
+    expect(res.jsonBody).toEqual({ ok: true, authEnabled: false, creatorEnabled: false });
   });
 });

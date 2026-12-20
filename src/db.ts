@@ -411,6 +411,17 @@ function runAutoVacuumRoutine(db: DatabaseSync, reason: string): {
 function initializeSqliteDb(): DatabaseSync {
   const db = new DatabaseSync(SQLITE_FILE);
 
+  // Concurrencia: múltiples writers (server Express, workers de vitest que
+  // comparten el mismo archivo de datos) fallan con "database is locked" si
+  // no hay busy_timeout. Debe fijarse ANTES de cualquier otra operación
+  // (es una configuración por conexión). WAL deja que lectores no bloqueen
+  // escritores y serializa los escritores con espera.
+  db.exec(`
+    PRAGMA busy_timeout = 5000;
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+  `);
+
   const existingTables = db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_logs'")
     .get();
@@ -421,12 +432,12 @@ function initializeSqliteDb(): DatabaseSync {
     db.exec(`
       PRAGMA page_size = 4096;
       PRAGMA auto_vacuum = INCREMENTAL;
-      PRAGMA journal_mode = DELETE;
+      PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
     `);
   } else {
     db.exec(`
-      PRAGMA journal_mode = DELETE;
+      PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
     `);
     if (currentAutoVacuum !== 2) {
