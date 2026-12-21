@@ -167,11 +167,14 @@ function configureRuntimeEnv(): { userData: string; modelsDir: string; workspace
   process.env.AGLAIA_WORKSPACE_DIR = workspaceDir;
   process.env.MODELS_DIR = modelsDir;
 
-  // Assets del frontend: fuera del asar para que express.static los streamee
-  // del filesystem real (asarUnpack: dist/** en electron-builder.yml).
-  process.env.AGLAIA_DIST_DIR = app.isPackaged
+  // Assets del frontend: el server sirve cwd/dist (ruta cwd-relativa), así
+  // que sincronizamos una copia real de los assets a userData/dist (sin
+  // symlink: idempotente, sin permisos especiales, funciona igual en
+  // Windows/macOS/Linux). El origen es app.asar.unpacked/dist en producción.
+  const realDistDir = app.isPackaged
     ? path.join(process.resourcesPath, 'app.asar.unpacked', 'dist')
     : path.join(app.getAppPath(), 'dist');
+  syncStaticDist(realDistDir);
 
   // Binario llama-server: extraResources/bin en producción; ./bin en dev.
   if (app.isPackaged) {
@@ -183,6 +186,22 @@ function configureRuntimeEnv(): { userData: string; modelsDir: string; workspace
   }
 
   return { userData, modelsDir, workspaceDir };
+}
+
+/** Copia los assets del frontend a userData/dist. El servidor (que resuelve
+ *  express.static contra cwd/dist) encuentra así la UI aunque el cwd sea
+ *  userData. Idempotente: re-copia en cada arranque (~1.5 MB, decenas de ms). */
+function syncStaticDist(realDistDir: string): void {
+  if (!fs.existsSync(realDistDir)) {
+    throw new Error(
+      `No se encontraron los assets del frontend: ${realDistDir}. ` +
+      'Ejecutá "npm run electron:build" antes de "npm run electron:start".'
+    );
+  }
+  fs.cpSync(realDistDir, path.join(app.getPath('userData'), 'dist'), {
+    recursive: true,
+    force: true,
+  });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

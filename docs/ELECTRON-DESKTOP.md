@@ -9,7 +9,7 @@ terminal, sin `npm start`, sin conflictos de puertos.
 
 | Componente | Desarrollo (`npm run dev`) | Producción (Electron empaquetado) |
 | --- | --- | --- |
-| Interfaz (UI) | Vite middleware en :3000 | `dist/` servido por Express (desempaquetado del asar) |
+| Interfaz (UI) | Vite middleware en :3000 | `dist/` servido por Express desde `userData/dist` (copia idempotente) |
 | Backend | `tsx server.ts` proceso aparte | `dist/electron-server.cjs` (bundle **autocontenido**: express/`@google/genai`/dotenv inlinados) **importado en `electron/main.ts`** — mismo proceso, **sin node_modules** |
 | Puerto | fijo (3000/3001) | asignado por el SO (`listen(0)`) → imposible colisionar |
 | SQLite + espejo JSON | `cwd/` | `userData/` → `%APPDATA%\Aglaia` / `~/Library/Application Support/Aglaia` / `~/.config/Aglaia` |
@@ -17,20 +17,22 @@ terminal, sin `npm start`, sin conflictos de puertos.
 | Workspace fs/terminal | `./aglaia-workspace` | `userData/workspace` |
 | Binario llama-server | `./bin/` | `resources/bin/` (`extraResources`, **fuera del asar**) |
 | Secretos | `.env` (texto plano) | bóveda `safeStorage` del SO (DPAPI / Keychain / libsecret) |
-| Actualizaciones | manual | `electron-updater` → GitHub Releases (v2) |
+| Actualizaciones | manual | GitHub Releases (auto-parcheo en v2) |
 
 Decisiones clave:
 
 - **Node 22 embebido**: Electron ≥ 35 embarca Node 22.14+, requisito de
-  `node:sqlite` (`src/db.ts`). El `package.json` fija `electron ^45`.
+  `node:sqlite` (`src/db.ts`). El `electron:start` fija `electron@45.8.2` vía
+  `npx`.
 - **cwd = userData**: `electron/main.ts` hace `process.chdir(userData)` antes
   de importar el bundle, así todas las rutas `cwd`-relativas del servidor
   (espejo JSON, estado de healers, `./bin` por defecto) caen en el perfil de
   usuario y el directorio de instalación queda read-only.
-- **`AGLAIA_DIST_DIR`**: nuevo override en `server.ts` — en modo empaquetado
-  los assets no viven en `cwd/dist` sino en `app.asar.unpacked/dist`
-  (`asarUnpack: dist/**`), porque `express.static` streamea del filesystem
-  real.
+- **Assets en `userData/dist`**: el servidor resuelve `express.static` contra
+  `cwd/dist`; como el cwd pasa a ser userData, `electron/main.ts` copia los
+  assets a `userData/dist` en cada arranque (`fs.cpSync`, idempotente, ~1.5 MB,
+  sin symlinks ni permisos especiales). El origen es `app.asar.unpacked/dist`
+  (`asarUnpack: dist/**`).
 - **Un solo proceso y sin node_modules**: `npm run build:electron` genera
   `dist/electron-server.cjs` con esbuild inlinando todas las dependencias
   runtime (solo `vite` queda externo y nunca se carga: el main fuerza
@@ -42,7 +44,7 @@ Decisiones clave:
 1. `app.requestSingleInstanceLock()` — una sola instancia; segunda apertura enfoca la ventana.
 2. `pickFreePort()` × 2 — puerto del servidor Express y del motor local (`LOCAL_ENGINE_PORT`).
 3. Bóveda `userData/aglaia-settings.json` → descifrada con `safeStorage` → secretos a `process.env` (GEMINI/AGLAIA keys, token de Telegram, Sello del Creador…).
-4. `configureRuntimeEnv()` — chdir a `userData`, `NODE_ENV=production`, `AGLAIA_HOST=127.0.0.1` (jamás expuesto a la red), rutas de datos, `AGLAIA_DIST_DIR`, `LOCAL_ENGINE_BIN` desde `resources/bin`.
+4. `configureRuntimeEnv()` — chdir a `userData`, `NODE_ENV=production`, `AGLAIA_HOST=127.0.0.1` (jamás expuesto a la red), rutas de datos, copia de assets a `userData/dist`, `LOCAL_ENGINE_BIN` desde `resources/bin`.
 5. `require(dist/electron-server.cjs)` — Express escucha en `127.0.0.1:<puerto>` y levanta el puente Telegram.
 6. Ventana `BrowserWindow` con `contextIsolation`, `sandbox: true`, preload mínimo → `loadURL(127.0.0.1:<puerto>)`.
 7. Links externos → navegador del sistema (`setWindowOpenHandler`).
