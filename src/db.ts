@@ -363,16 +363,12 @@ function readAllRecordsFromSqlite(db: DatabaseSync): DatabaseSchema {
   };
 }
 
-function syncJsonMirror(db: DatabaseSync): void {
-  try {
-    const snapshot = readAllRecordsFromSqlite(db);
-    const tempFile = `${DATA_FILE}.tmp`;
-    fs.writeFileSync(tempFile, JSON.stringify(snapshot, null, 2), 'utf-8');
-    fs.renameSync(tempFile, DATA_FILE);
-  } catch (err) {
-    console.error('⚜️ JSON mirror sync warning:', err);
-  }
-}
+// Nota (Fase 3.5): el "espejo JSON" (aglaia_data.json) fue ELIMINADO.
+// Se reescribía COMPLETO (lectura total de messages+scratchpads+agent_logs y
+// serialización a disco) en CADA mutación — coste O(BD) por escritura. Su único
+// consumidor era la hidratación legacy de una sola vez (readLegacyJsonIfPresent,
+// abajo), que se conserva: instalações pre-SQLite siguen migrando sin problema.
+// Para respaldos reales existe /api/database/backup (backup nativo SQLite).
 
 /**
  * Automatic SQLite incremental auto-vacuum routine.
@@ -484,7 +480,9 @@ function initializeSqliteDb(): DatabaseSync {
     db.exec('ALTER TABLE messages ADD COLUMN search_queries_json TEXT;');
   }
 
-  // Hydrate from aglaia_data.json if SQLite tables are currently empty
+  // Hidratación legacy (única vez): si SQLite está vacío pero existe un
+  // aglaia_data.json de la era pre-SQLite, se migra. El espejo ya no se escribe
+  // en cada mutación (ver nota arriba) — SQLite es la única fuente de verdad.
   const msgCount = (db.prepare('SELECT COUNT(*) as c FROM messages').get() as { c: number }).c;
   const scratchpadCount = (db.prepare('SELECT COUNT(*) as c FROM scratchpads').get() as { c: number }).c;
   const logCount = (db.prepare('SELECT COUNT(*) as c FROM agent_logs').get() as { c: number }).c;
@@ -545,8 +543,7 @@ function initializeSqliteDb(): DatabaseSync {
         new Date().toLocaleString()
       );
       setMetaDefault(db, 'next_log_id', '1');
-      syncJsonMirror(db);
-    }
+      }
   }
 
   setMetaValue(db, 'schema_version', '2');
@@ -632,7 +629,6 @@ export const dbService = {
       searchQueries && searchQueries.length > 0 ? JSON.stringify(searchQueries) : null
     );
     recordTableWriteInvalidation('messages');
-    syncJsonMirror(db);
     appendHealthSnapshot(db, 'message_write');
   },
 
@@ -643,7 +639,6 @@ export const dbService = {
       runAutoVacuumRoutine(db, 'clear_messages');
     }
     recordTableWriteInvalidation('messages');
-    syncJsonMirror(db);
     appendHealthSnapshot(db, 'clear_messages');
   },
 
@@ -676,7 +671,6 @@ export const dbService = {
       updatedAt
     );
     recordTableWriteInvalidation('scratchpads');
-    syncJsonMirror(db);
     appendHealthSnapshot(db, 'scratchpad_write');
   },
 
@@ -688,7 +682,6 @@ export const dbService = {
       runAutoVacuumRoutine(db, `delete_scratchpad:${sanitizedTitle}`);
     }
     recordTableWriteInvalidation('scratchpads');
-    syncJsonMirror(db);
     appendHealthSnapshot(db, 'scratchpad_delete');
   },
 
@@ -764,7 +757,6 @@ export const dbService = {
     }
 
     recordTableWriteInvalidation('agent_logs');
-    syncJsonMirror(db);
     appendHealthSnapshot(db, 'agent_log_insert');
   },
 
@@ -775,7 +767,6 @@ export const dbService = {
       runAutoVacuumRoutine(db, 'clear_agent_logs');
     }
     recordTableWriteInvalidation('agent_logs');
-    syncJsonMirror(db);
     appendHealthSnapshot(db, 'clear_agent_logs');
   },
 
@@ -819,7 +810,6 @@ export const dbService = {
     setMetaValue(db, 'last_compact_at', new Date().toISOString());
     setMetaValue(db, 'last_compact_reclaimed_bytes', String(reclaimedBytes));
 
-    syncJsonMirror(db);
 
     const msgCount = (db.prepare('SELECT COUNT(*) as c FROM messages').get() as { c: number }).c;
     const padCount = (db.prepare('SELECT COUNT(*) as c FROM scratchpads').get() as { c: number }).c;
