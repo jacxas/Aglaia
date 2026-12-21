@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { kernelClient, KernelHttpError } from "../kernelClient";
 import type { KernelStatusResponse, PlanResponse, MissionRunResponse } from "../kernelClient";
+import type { OrbeMaterial } from "./VisualOrbe";
 
 /**
  * RealKernelPanel — Fase 1: consola del KERNEL REAL del servidor.
@@ -17,6 +18,8 @@ import type { KernelStatusResponse, PlanResponse, MissionRunResponse } from "../
 
 interface RealKernelPanelProps {
   theme: string;
+  /** Refleja el material del ORBE REAL del kernel (orb-router) en el orbe visual de la UI. */
+  onOrbMaterial?: (material: OrbeMaterial) => void;
 }
 
 const STATUS_STYLES: Record<string, string> = {
@@ -27,7 +30,7 @@ const STATUS_STYLES: Record<string, string> = {
   PENDING: "bg-zinc-500/15 text-zinc-400 border-zinc-500/30",
 };
 
-export default function RealKernelPanel({ theme }: RealKernelPanelProps) {
+export default function RealKernelPanel({ theme, onOrbMaterial }: RealKernelPanelProps) {
   const [status, setStatus] = useState<KernelStatusResponse | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
 
@@ -53,12 +56,18 @@ export default function RealKernelPanel({ theme }: RealKernelPanelProps) {
         if (req !== statusReqId.current) return; // llegó una respuesta vieja: se ignora
         setStatus(s);
         setStatusError(null);
+        // El orbe de la UI refleja el estado del ORBE REAL del kernel.
+        const KNOWN: OrbeMaterial[] = ["gold_liquid", "graphite", "bronze", "opal"];
+        const material = (s?.orb?.material as string) ?? "";
+        if (onOrbMaterial && (KNOWN as string[]).includes(material)) {
+          onOrbMaterial(material as OrbeMaterial);
+        }
       })
       .catch((err) => {
         if (req !== statusReqId.current) return;
         setStatusError(err?.message || "No se pudo leer el estado del kernel.");
       });
-  }, []);
+  }, [onOrbMaterial]);
 
   useEffect(() => {
     refreshStatus();

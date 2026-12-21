@@ -171,7 +171,6 @@ function createRateLimiter(max: number, windowMs: number) {
 const chatRateLimit = createRateLimiter(30, 60_000);
 const speakRateLimit = createRateLimiter(30, 60_000);
 const toolsRateLimit = createRateLimiter(60, 60_000);
-const webhookRateLimit = createRateLimiter(30, 60_000);
 const missionRateLimit = createRateLimiter(20, 60_000);
 
 // --- AUTH (bloqueador P0 de la auditoría): /api/** protegido si AGLAIA_API_KEY está definida ---
@@ -1026,36 +1025,6 @@ app.post("/api/orbiter/enrich", async (req, res) => {
   }
 });
 
-// Record a simulated step execution to SQLite logs
-app.post("/api/orbiter/simulate-step", async (req, res) => {
-  const { step } = req.body;
-  if (!step) {
-    return res.status(400).json({ error: "Missing step object." });
-  }
-
-  try {
-    const logType = step.executionContext === 'blocked' ? 'error' : 'tool';
-    const contextPrefix = step.executionContext === 'local' ? '🔒 [SANTUARIO LOCAL]' : step.executionContext === 'remote' ? '☁️ [RED CELESTIAL]' : '🚫 [VETO DE POLÍTICA]';
-    const durationMs = typeof step.durationMs === 'number' ? step.durationMs : Math.round(45 + Math.random() * 140);
-    
-    let logMessage = `${contextPrefix} Ejecutando '${step.tool}.${step.action}' - Parámetros: "${step.queryOrParams}". Motivo de rito: ${step.decisionReason} (${durationMs}ms)`;
-    if (step.warning) {
-      logMessage += ` | ADVERTENCIA: ${step.warning}`;
-    }
-
-    await dbService.addAgentLog(logType, logMessage, {
-      toolName: `${step.tool}.${step.action}`,
-      durationMs,
-      status: step.executionContext === 'blocked' ? 'blocked' : 'success',
-      context: step.executionContext === 'local' ? 'local' : step.executionContext === 'remote' ? 'remote' : 'blocked',
-      source: 'orbiter_step'
-    });
-    res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
 app.get("/api/kernel/status", async (_req, res) => {
   try {
     res.json(await kernelStatus());
@@ -1225,8 +1194,6 @@ app.post("/api/kernel/mission/execute", missionRateLimit, async (req, res) => {
     res.status(500).json({ error: err?.message || "Mission execution failed" });
   }
 });
-
-
 
 app.get("/api/llm/status", (_req, res) => {
   res.json(getLlmStatus());
@@ -1979,36 +1946,6 @@ app.post("/api/speak", speakRateLimit, async (req, res) => {
   } catch (err: any) {
     console.error("🦞 TTS Error:", err);
     res.status(500).json({ error: err.message || "Failed to generate speech." });
-  }
-});
-
-// Simulate simulated message on another platform
-app.post("/api/simulate-webhook", webhookRateLimit, async (req, res) => {
-  const { text, platform, sender } = req.body;
-  if (!text || !platform) {
-    return res.status(400).json({ error: "Text and platform are required." });
-  }
-
-  try {
-    const formattedSender = sender || "UserBob";
-    const prompt = `Simulation on Platform: [${platform.toUpperCase()}]. User ${formattedSender} says: "${text}". Give Aglaia's reply acting in context of this digital linkage message.`;
-    
-    const response = await getAI().models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: prompt,
-      config: {
-        systemInstruction: `${AGLAIA_PROMPT} Keep it extremely brief as it's a chat platform message response.`,
-        tools: [{ googleSearch: {} }],
-      },
-    });
-
-    res.json({
-      replyText: response.text,
-      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
-    });
-  } catch (err: any) {
-    console.error("🦞 Webhook Simulation Error:", err);
-    res.status(500).json({ error: err.message || "Failed to simulate webhook." });
   }
 });
 

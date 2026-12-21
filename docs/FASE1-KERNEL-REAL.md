@@ -38,7 +38,7 @@ Ledger + Trust Engine). Panel nuevo: **"Kernel Real — Servidor"** en el shell.
   (`redactSecretsText`), pero datos privados no-secretos viajan al proveedor si hay LLM remoto
   configurado — usar LLM local (openai-compatible) si eso es inaceptable.
 
-## Fase 2 (pendiente)
+## Fase 2 (completada)
 
-Retirar el kernel de teatro del navegador (~4.5k líneas): con este PR ya nada crítico
-depende de él — el borrado pasa a ser mecánico y seguro.
+El kernel de teatro del navegador fue retirado — ver `docs/FASE2-ADIOS-TEATRO.md`.
+El panel "Kernel Real — Servidor" es hoy la única consola de kernel en la UI.
