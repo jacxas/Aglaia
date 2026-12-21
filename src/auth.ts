@@ -59,8 +59,8 @@ export function pruneExpiredSessions(store: AuthStore): number {
   while (store.sessions.size > MAX_SESSIONS) {
     const oldest = [...store.sessions.entries()].sort((a, b) => a[1] - b[1])[0];
     if (!oldest) break;
-    store.sessions.delete(oldest);
-    store.roles.delete(oldest);
+    store.sessions.delete(oldest[0]);
+    store.roles.delete(oldest[0]);
     removed++;
   }
   return removed;
