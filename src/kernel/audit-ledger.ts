@@ -33,6 +33,8 @@ async function sha256Hex(input: string): Promise<string> {
 export class AuditLedger {
   private chain: AuditBlock[] = [];
   private initializing: Promise<void>;
+  /** Cola de serialización de appends (la hash-chain exige escritura exclusiva). */
+  private appendChain: Promise<void> = Promise.resolve();
 
   // Hardening 2026-12-20: la cadena crecía sin límite en memoria (cada tool
   // call añade un bloque) y /api/kernel/status re-verifica la cadena completa
@@ -61,27 +63,33 @@ export class AuditLedger {
   }
 
   async append(eventType: string, payload: unknown): Promise<AuditBlock> {
-    await this.initializing;
-    const previous = this.chain[this.chain.length - 1];
-    const index = previous.index + 1;
-    const timestamp = Date.now();
-    const base = `${previous.hash}|${index}|${timestamp}|${eventType}|${JSON.stringify(payload)}`;
-    const hash = await sha256Hex(base + '|0');
-    const block: AuditBlock = {
-      index,
-      timestamp,
-      eventType,
-      payload,
-      previousHash: previous.hash,
-      hash,
-      nonce: 0,
-    };
-    this.chain.push(block);
-    if (this.chain.length > AuditLedger.MAX_CHAIN_BLOCKS) {
-      this.chain.splice(0, this.chain.length - AuditLedger.MAX_CHAIN_BLOCKS);
-    }
-    globalEventBus.emit('audit.created', { index, eventType, hash: hash.slice(0, 16) + '…' }, 'AuditLedger');
-    return block;
+    // Hardening (Sourcery 2026-12-21): los appends concurrentes leían el mismo
+    // bloque previo y rompían la hash-chain. Se serializan en una promesa-cadena.
+    const run = this.appendChain.then(async () => {
+      await this.initializing;
+      const previous = this.chain[this.chain.length - 1];
+      const index = previous.index + 1;
+      const timestamp = Date.now();
+      const base = `${previous.hash}|${index}|${timestamp}|${eventType}|${JSON.stringify(payload)}`;
+      const hash = await sha256Hex(base + '|0');
+      const block: AuditBlock = {
+        index,
+        timestamp,
+        eventType,
+        payload,
+        previousHash: previous.hash,
+        hash,
+        nonce: 0,
+      };
+      this.chain.push(block);
+      if (this.chain.length > AuditLedger.MAX_CHAIN_BLOCKS) {
+        this.chain.splice(0, this.chain.length - AuditLedger.MAX_CHAIN_BLOCKS);
+      }
+      globalEventBus.emit('audit.created', { index, eventType, hash: hash.slice(0, 16) + '…' }, 'AuditLedger');
+      return block;
+    });
+    this.appendChain = run.then(() => undefined, () => undefined);
+    return run;
   }
 
   async verifyChain(): Promise<{ valid: boolean; brokenAt?: number }> {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { kernelClient, KernelHttpError } from "../kernelClient";
 import type { KernelStatusResponse, PlanResponse, MissionRunResponse } from "../kernelClient";
 
@@ -35,19 +35,29 @@ export default function RealKernelPanel({ theme }: RealKernelPanelProps) {
   const [planning, setPlanning] = useState(false);
   const [plan, setPlan] = useState<PlanResponse | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
+  // Snapshot del goal con el que se generó el plan: si el usuario edita el textarea
+  // después de planificar, la ejecución sigue correspondiendo EXACTAMENTE al plan mostrado.
+  const [plannedGoal, setPlannedGoal] = useState("");
+  // Guard anti-respuestas viejas: solo la respuesta más reciente actualiza el estado.
+  const statusReqId = useRef(0);
 
   const [running, setRunning] = useState(false);
   const [runResult, setRunResult] = useState<MissionRunResponse | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
 
   const refreshStatus = useCallback(() => {
+    const req = ++statusReqId.current;
     kernelClient
       .status()
       .then((s) => {
+        if (req !== statusReqId.current) return; // llegó una respuesta vieja: se ignora
         setStatus(s);
         setStatusError(null);
       })
-      .catch((err) => setStatusError(err?.message || "No se pudo leer el estado del kernel."));
+      .catch((err) => {
+        if (req !== statusReqId.current) return;
+        setStatusError(err?.message || "No se pudo leer el estado del kernel.");
+      });
   }, []);
 
   useEffect(() => {
@@ -63,6 +73,7 @@ export default function RealKernelPanel({ theme }: RealKernelPanelProps) {
     try {
       const p = await kernelClient.plan(goal.trim());
       setPlan(p);
+      setPlannedGoal(goal.trim());
     } catch (err) {
       setPlanError(err instanceof KernelHttpError ? err.message : err?.message || "Fallo de planificación.");
     } finally {
@@ -83,9 +94,10 @@ export default function RealKernelPanel({ theme }: RealKernelPanelProps) {
     setRunResult(null);
     try {
       const r = await kernelClient.execute({
-        goal: goal.trim(),
+        goal: plannedGoal || goal.trim(),
         steps: plan.steps,
-        plannedBy: "llm",
+        // Atribución honesta: el fallback heurístico NO es el LLM.
+        plannedBy: plan.source === "llm" ? "llm" : "manual",
       });
       applyResult(r);
     } catch (err) {

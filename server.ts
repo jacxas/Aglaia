@@ -253,6 +253,7 @@ registerWebTools([
   { id: "readScratchpad", name: "readScratchpad", description: "Lee una nota persistente.", capabilities: ["read"], maxSensitivity: "PRIVATE", risk: "low" },
   { id: "listScratchpads", name: "listScratchpads", description: "Lista las notas guardadas.", capabilities: ["read"], maxSensitivity: "INTERNAL", risk: "low" },
   { id: "compactDatabase", name: "compactDatabase", description: "Compacta/vacía la base SQLite.", capabilities: ["write"], maxSensitivity: "PRIVATE", risk: "high" },
+  { id: "databaseStats", name: "databaseStats", description: "Estadísticas de la base SQLite.", capabilities: ["read"], maxSensitivity: "INTERNAL", risk: "low" },
   { id: "listDirectory", name: "listDirectory", description: "Lista un directorio del workspace.", capabilities: ["read"], maxSensitivity: "PRIVATE", risk: "low" },
   { id: "readTextFile", name: "readTextFile", description: "Lee un archivo de texto.", capabilities: ["read"], maxSensitivity: "PRIVATE", risk: "low" },
   { id: "writeTextFile", name: "writeTextFile", description: "Escribe un archivo de texto.", capabilities: ["write"], maxSensitivity: "SECRET", risk: "medium" },
@@ -1089,11 +1090,32 @@ app.post("/api/kernel/plan", missionRateLimit, async (req, res) => {
   }
   try {
     const webExecutable = new Set<string>([
-      ...REAL_DESKTOP_TOOLS,
+      // Handlers de escritorio SOLO si están activados (AGLAIA_REAL_HANDLERS=1):
+      // planificarlos con handlers desactivados produce pasos que no ejecutan nada.
+      ...(REAL_HANDLERS_ENABLED ? [...REAL_DESKTOP_TOOLS] : []),
       "getSystemInfo", "getEleganceWisdom", "calculateExpression",
       "writeScratchpad", "readScratchpad", "listScratchpads",
       "compactDatabase", "databaseStats",
     ]);
+    // Pista de argumentos esperados: los schemas del registry no detallan nombres,
+    // y el planner necesita saber qué argumentos son obligatorios por tool.
+    const ARGS_HINTS: Record<string, string> = {
+      calculateExpression: "expression (string, requerido)",
+      writeScratchpad: "title (string, requerido), content (string, requerido)",
+      readScratchpad: "title (string, requerido)",
+      listScratchpads: "sin argumentos",
+      compactDatabase: "sin argumentos",
+      databaseStats: "sin argumentos",
+      getSystemInfo: "sin argumentos",
+      getEleganceWisdom: "sin argumentos",
+      listDirectory: "path (string, relativo al workspace)",
+      readTextFile: "path (string)",
+      writeTextFile: "path (string), content (string)",
+      runLocalCommand: "command (string, se ejecuta con sandbox)",
+      "desktop.fs.read": "path (string)",
+      "desktop.fs.write": "path (string), content (string)",
+      "desktop.terminal.execute": "command (string)",
+    };
     const catalog = globalToolRegistryV2
       .list()
       .filter((t) => webExecutable.has(t.id))
@@ -1104,7 +1126,7 @@ app.post("/api/kernel/plan", missionRateLimit, async (req, res) => {
         execution: "local",
         risk: t.risk,
         sensitivity: t.maxSensitivity,
-        description: t.description,
+        description: ARGS_HINTS[t.id] ? `${t.description} | argumentos: ${ARGS_HINTS[t.id]}` : t.description,
         inputSchema: t.inputSchema,
         outputSchema: {},
         handler: async () => ({}),
@@ -1120,7 +1142,28 @@ app.post("/api/kernel/plan", missionRateLimit, async (req, res) => {
       }));
     };
 
-    const plan = await generateWebPlan(goal, "web", catalog, heuristicFallback);
+    // Hardening (Sourcery 2026-12-21): el goal puede contener datos sensibles y
+    // viaja a un proveedor LLM remoto → se redactan secretos ANTES de enviarlo.
+    const redactedGoal = redactSecretsText(goal);
+    if (redactedGoal.redactions > 0) {
+      await dbService.addAgentLog("info", `🛡️ [PLAN] ${redactedGoal.redactions} secreto/s redactado/s del goal antes del LLM.`, {
+        toolName: "KernelPlanner", status: "success", source: "mission_runner",
+      });
+    }
+
+    // Hardening (Sourcery 2026-12-21): un proveedor LLM colgado no puede colgar
+    // la request — timeout duro de 45s.
+    const planWithTimeout = <T,>(p: Promise<T>): Promise<T> =>
+      Promise.race([
+        p,
+        new Promise<T>((_, reject) =>
+          setTimeout(() => reject(new Error("El planner LLM no respondió en 45s.")), 45000)
+        ),
+      ]);
+
+    const plan = await planWithTimeout(
+      generateWebPlan(redactedGoal.output, "web", catalog, heuristicFallback)
+    );
     const steps = plan.steps.map((s) => ({
       toolId: s.capabilityName,
       params: (s.input && typeof s.input === "object") ? s.input : {},
@@ -1152,8 +1195,12 @@ app.post("/api/kernel/mission/execute", missionRateLimit, async (req, res) => {
         .map((s) => ({
           toolId: String((s as any).toolId),
           params: ((s as any).params && typeof (s as any).params === "object") ? (s as any).params : {},
-        }))
-        .slice(0, 25);
+        }));
+      // Hardening (Sourcery 2026-12-21): sin pérdida silenciosa de pasos — si el
+      // plan excede el tope, se rechaza explícitamente en vez de truncar.
+      if (planned.length > 25) {
+        return res.status(400).json({ error: `El plan tiene ${planned.length} pasos; el máximo es 25.` });
+      }
       if (planned.length === 0) {
         return res.status(400).json({ error: "steps debe incluir al menos un paso válido { toolId, params? }." });
       }

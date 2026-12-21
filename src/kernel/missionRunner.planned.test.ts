@@ -7,9 +7,12 @@ import { globalAuditLedger } from "./audit-ledger";
 registerWebTools([
   { id: "calculateExpression", name: "calculateExpression", description: "Evalúa expresiones matemáticas.", capabilities: ["read"], maxSensitivity: "INTERNAL", risk: "low" },
   { id: "writeScratchpad", name: "writeScratchpad", description: "Escribe una nota persistente.", capabilities: ["write"], maxSensitivity: "PRIVATE", risk: "medium" },
+  { id: "runLocalCommand", name: "runLocalCommand", description: "Ejecuta un comando local con sandbox.", capabilities: ["execute"], maxSensitivity: "SECRET", risk: "high" },
 ]);
 
+const dispatchedCalls: Array<{ toolName: string; args: Record<string, unknown> }> = [];
 const goodDispatch = async (toolName: string, args: Record<string, unknown>) => {
+  dispatchedCalls.push({ toolName, args });
   switch (toolName) {
     case "calculateExpression":
       return { result: 4, expr: args.expression };
@@ -21,11 +24,14 @@ const goodDispatch = async (toolName: string, args: Record<string, unknown>) => 
 };
 
 describe("executePlannedMission (pasos explícitos del planner LLM real)", () => {
-  it("plan del LLM → completed, con gate y outcome auditado", async () => {
+  it("plan del LLM → completed, params llegan INTACTOS al dispatcher y gate auditado", async () => {
+    dispatchedCalls.length = 0;
+    const step1Params = { expression: "2+2" };
+    const step2Params = { title: "plan-llm", content: "resultado real" };
     const run = await executePlannedMission({
       steps: [
-        { toolId: "calculateExpression", params: { expression: "2+2" } },
-        { toolId: "writeScratchpad", params: { title: "plan-llm", content: "resultado real" } },
+        { toolId: "calculateExpression", params: step1Params },
+        { toolId: "writeScratchpad", params: step2Params },
       ],
       goal: "calculá 2+2 y guardá el resultado",
       plannedBy: "llm",
@@ -36,16 +42,22 @@ describe("executePlannedMission (pasos explícitos del planner LLM real)", () =>
     expect(run.steps).toHaveLength(2);
     expect(run.steps.every((s) => s.status === "OK")).toBe(true);
     expect(run.steps[0].gateVerdict).toBeDefined();
+    // Hardening (Sourcery): los params planificados llegan al dispatcher SIN mutar ni perderse.
+    expect(dispatchedCalls[0]).toEqual({ toolName: "calculateExpression", args: step1Params });
+    expect(dispatchedCalls[1]).toEqual({ toolName: "writeScratchpad", args: step2Params });
     const events = globalAuditLedger.getChain().map((b) => b.eventType);
     expect(events).toContain("MISSION_STARTED");
     expect(events).toContain("MISSION_STEP_OK");
     expect(events).toContain("MISSION_COMPLETED");
   });
 
-  it("veto del Covenant en un paso planificado → halted y sin ejecutar los restantes", async () => {
+  it("veto del Covenant (riesgo ALTO sin canal de consentimiento) → halted y sin ejecutar los restantes", async () => {
+    dispatchedCalls.length = 0;
     const run = await executePlannedMission({
       steps: [
-        { toolId: "writeScratchpad", params: { title: "fuga", content: "sk_live_51SECRETO123456789" } },
+        // runLocalCommand es risk:high + capabilities execute → el guard exige
+        // consentimiento humano; sin canal, es veto. Sin secrets en el fixture.
+        { toolId: "runLocalCommand", params: { command: "echo hola" } },
         { toolId: "calculateExpression", params: { expression: "1+1" } },
       ],
       plannedBy: "llm",
@@ -56,6 +68,8 @@ describe("executePlannedMission (pasos explícitos del planner LLM real)", () =>
     expect(run.steps[1].status).toBe("PENDING");
     expect(run.pendingSteps).toBe(1);
     expect(run.summary).toMatch(/Covenant/);
+    expect(run.steps[0].error).toMatch(/Covenant|consentimiento/i);
+    expect(dispatchedCalls).toHaveLength(0); // nada se ejecutó
     expect(globalAuditLedger.getChain().map((b) => b.eventType)).toContain("MISSION_HALTED");
   });
 

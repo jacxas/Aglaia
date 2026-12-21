@@ -163,45 +163,63 @@ async function runMission(
 
     // ─── Ejecutar el handler real ───
     const stepStartedAt = Date.now();
+    let result: unknown;
     try {
-      const result = await opts.dispatch(step.toolId, params);
-      const durationMs = Math.max(1, Date.now() - stepStartedAt);
-      const hasError = Boolean(result && typeof result === "object" && "error" in (result as any));
-
-      runStep.status = hasError ? "FAILED" : "OK";
-      runStep.observation = result;
-      runStep.durationMs = durationMs;
-      await kernelRecordOutcome(step.toolId, !hasError, durationMs);
-      await globalAuditLedger.append(hasError ? "MISSION_STEP_FAILED" : "MISSION_STEP_OK", {
-        missionId: mission.missionId, toolId: step.toolId, durationMs, source,
-      });
-
-      if (hasError) {
-        runStep.error = String((result as any).error);
-        status = "failed";
-        summary = `Misión fallida en el paso ${i + 1} ('${step.toolId}'): ${runStep.error}`;
-        await dbService.addAgentLog("error", `🎖️ [MISSION] Paso ${i + 1}/${mission.totalSteps} ('${step.toolId}') falló (${durationMs}ms): ${runStep.error}`, {
-          toolName: step.toolId, durationMs, status: "error", source: "mission_runner",
-        });
-        break;
-      }
-      await dbService.addAgentLog("tool", `🎖️ [MISSION] Paso ${i + 1}/${mission.totalSteps} ('${step.toolId}') OK (${durationMs}ms).`, {
-        toolName: step.toolId, durationMs, status: "success", source: "mission_runner",
-      });
+      result = await opts.dispatch(step.toolId, params);
     } catch (err: any) {
+      // Fallo REAL del handler: el paso no se ejecutó.
       const durationMs = Math.max(1, Date.now() - stepStartedAt);
       runStep.status = "FAILED";
       runStep.error = err?.message || "Error desconocido del handler.";
       runStep.durationMs = durationMs;
-      await kernelRecordOutcome(step.toolId, false, durationMs);
-      await globalAuditLedger.append("MISSION_STEP_FAILED", {
-        missionId: mission.missionId, toolId: step.toolId, error: runStep.error, source,
-      });
+      try {
+        await kernelRecordOutcome(step.toolId, false, durationMs);
+        await globalAuditLedger.append("MISSION_STEP_FAILED", {
+          missionId: mission.missionId, toolId: step.toolId, error: runStep.error, source,
+        });
+        await dbService.addAgentLog("error", `🎖️ [MISSION] Paso ${i + 1}/${mission.totalSteps} lanzó excepción (${durationMs}ms): ${runStep.error}`, {
+          toolName: step.toolId, durationMs, status: "error", source: "mission_runner",
+        });
+      } catch (bkErr: any) {
+        console.error("🎖️ [MISSION] bookkeeping falló (el fallo del paso es real):", bkErr?.message);
+      }
       status = "failed";
       summary = `Misión fallida en el paso ${i + 1} ('${step.toolId}'): ${runStep.error}`;
-      await dbService.addAgentLog("error", `🎖️ [MISSION] Paso ${i + 1}/${mission.totalSteps} lanzó excepción (${durationMs}ms): ${runStep.error}`, {
-        toolName: step.toolId, durationMs, status: "error", source: "mission_runner",
+      break;
+    }
+
+    const durationMs = Math.max(1, Date.now() - stepStartedAt);
+    const hasError = Boolean(result && typeof result === "object" && "error" in (result as any));
+
+    runStep.status = hasError ? "FAILED" : "OK";
+    runStep.observation = result;
+    runStep.durationMs = durationMs;
+
+    // Hardening (Sourcery 2026-12-21): el bookkeeping (Trust/audit/logs) corre
+    // SEPARADO del veredicto del paso — si falla la contabilidad, el paso sigue
+    // siendo lo que el handler determinó (no se reporta éxito como fallo).
+    try {
+      await kernelRecordOutcome(step.toolId, !hasError, durationMs);
+      await globalAuditLedger.append(hasError ? "MISSION_STEP_FAILED" : "MISSION_STEP_OK", {
+        missionId: mission.missionId, toolId: step.toolId, durationMs, source,
       });
+      if (hasError) {
+        await dbService.addAgentLog("error", `🎖️ [MISSION] Paso ${i + 1}/${mission.totalSteps} ('${step.toolId}') falló (${durationMs}ms): ${String((result as any).error)}`, {
+          toolName: step.toolId, durationMs, status: "error", source: "mission_runner",
+        });
+      } else {
+        await dbService.addAgentLog("tool", `🎖️ [MISSION] Paso ${i + 1}/${mission.totalSteps} ('${step.toolId}') OK (${durationMs}ms).`, {
+          toolName: step.toolId, durationMs, status: "success", source: "mission_runner",
+        });
+      }
+    } catch (bkErr: any) {
+      console.error("🎖️ [MISSION] bookkeeping falló tras el dispatch (el resultado del paso no cambia):", bkErr?.message);
+    }
+
+    if (hasError) {
+      runStep.error = String((result as any).error);
+      status = "failed";
+      summary = `Misión fallida en el paso ${i + 1} ('${step.toolId}'): ${runStep.error}`;
       break;
     }
   }

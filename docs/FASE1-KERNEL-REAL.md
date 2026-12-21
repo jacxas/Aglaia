@@ -27,6 +27,17 @@ Ledger + Trust Engine). Panel nuevo: **"Kernel Real — Servidor"** en el shell.
 - `npm audit` 0 vulnerabilidades (lockfile regenerado: sin el `tar` huérfano del S12)
 - En vivo: plan con LLM/fallback, misión planificada completed, misión con secreto → 403 halted.
 
+## Limitaciones conocidas (documentadas, aceptadas por ahora)
+
+- **Sin idempotencia**: un retry de `/api/kernel/mission/execute` tras perder la respuesta
+  repite los efectos. El `missionId` de la respuesta permite correlacionar; idempotency-keys
+  quedan para un PR futuro.
+- **Notas compartidas**: dos misiones concurrentes con el mismo `title` de scratchpad
+  sobrescriben la nota (semántica de título-único). El ledger registra ambas ejecuciones.
+- **El goal viaja al LLM configurado**: los secretos detectables se redactan antes de salir
+  (`redactSecretsText`), pero datos privados no-secretos viajan al proveedor si hay LLM remoto
+  configurado — usar LLM local (openai-compatible) si eso es inaceptable.
+
 ## Fase 2 (pendiente)
 
 Retirar el kernel de teatro del navegador (~4.5k líneas): con este PR ya nada crítico

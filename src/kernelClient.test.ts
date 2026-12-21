@@ -22,6 +22,8 @@ describe("kernelClient (Fase 1 — cliente del kernel real)", () => {
     const plan = await kernelClient.plan("escribí una nota");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0][0])).toBe("/api/kernel/plan");
+    // Hardening (Sourcery): el método ES POST — un GET con cuerpo sería rechazado por fetch real.
+    expect(fetchMock.mock.calls[0][1].method).toBe("POST");
     const body = JSON.parse(String(fetchMock.mock.calls[0][1].body));
     expect(body.goal).toBe("escribí una nota");
     expect(plan.source).toBe("llm");

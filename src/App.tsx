@@ -707,8 +707,7 @@ Here are the current REAL specifications (measured from the server, not simulate
 - Database: ${sysInfo.database ?? 'SQLite (aglaia_data.db)'}
 - Scratchpads stored: ${sysInfo.scratchpadCount ?? 'n/a'} · Audit log entries: ${sysInfo.activeLogsCount ?? 'n/a'}
 - Integrations configured on server: ${sysInfo.integrations ?? 'none'}
-- Active Integrations Count: ${activeIntegrationsCount} of 4
-- Integrations List: [${activeInts}]
+- UI integration toggles (user-side switches, NOT necessarily configured on the server): ${activeIntegrationsCount} of 4 · [${activeInts}]
 
 IMPORTANT: There is no NPU, GPU or VRAM telemetry in this environment. Do NOT invent VRAM, NPU, latency or encryption figures. If a metric cannot be measured, state explicitly that it is unavailable.
 - Always On Mode: Private Local Access
