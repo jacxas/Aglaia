@@ -1,17 +1,10 @@
 import { useState, useEffect } from 'react';
 import { BRAND } from './brand';
-import { Shield, Sparkles, Terminal as TerminalIcon, Radio, Share2, HelpCircle, Activity, Loader2, AlertTriangle, Database, Brain, CheckCircle, XCircle, Plus, Trash2, Edit, Save, FileText, FolderOpen, BookOpen, Download, BarChart3, Milestone, Search, X, Minimize2, Mic } from 'lucide-react';
-import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine } from 'recharts';
+import { Shield, Sparkles, Terminal as TerminalIcon, Share2, HelpCircle, Activity, Loader2, AlertTriangle, Database, Brain, CheckCircle, XCircle, Plus, Trash2, Edit, Save, FileText, FolderOpen, BookOpen, Download, BarChart3, Milestone, Search, X, Minimize2, Mic } from 'lucide-react';
 import VisualOrbe, { OrbeMaterial } from './components/VisualOrbe';
-import OrbiterPlayground from './components/OrbiterPlayground';
-import ToolRegistryManifesto from './components/ToolRegistryManifesto';
-import PermissionCovenantEngine from './components/PermissionCovenantEngine';
-import MicrokernelVisualizer from './components/MicrokernelVisualizer';
 import InteractiveConsole from './components/InteractiveConsole';
 import TerminalSetup from './components/TerminalSetup';
 import IntegrationCard from './components/IntegrationCard';
-import SimulationPlatform from './components/SimulationPlatform';
-import SovereignKernelControl from './components/SovereignKernelControl';
 import RealKernelPanel from './components/RealKernelPanel';
 import AgentAnalyticsDashboard from './components/AgentAnalyticsDashboard';
 import AgentLogTimeline from './components/AgentLogTimeline';
@@ -30,8 +23,6 @@ export default function App() {
   const [selectedPlatform, setSelectedPlatform] = useState<Platform>('discord');
   const [isGeneratingDiagnostics, setIsGeneratingDiagnostics] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const [vramUsage, setVramUsage] = useState<number>(53);
-  const [npuUsage, setNpuUsage] = useState<number>(42);
   const [orbeMaterial, setOrbeMaterial] = useState<OrbeMaterial>('gold_liquid');
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'sanctuary' | 'timeline' | 'analytics' | 'engine'>('sanctuary');
 
@@ -119,116 +110,38 @@ export default function App() {
 
   // Adjust orbe expressions/animations based on state
   useEffect(() => {
-    if (isThinking) {
-      setOrbeMood('focused');
-      setVramUsage(68);
-      setNpuUsage(78);
-    } else if (isSpeaking) {
-      setOrbeMood('cheeky');
-      setVramUsage(53);
-      setNpuUsage(42);
-    } else {
-      setOrbeMood('happy');
-      setVramUsage(53);
-      setNpuUsage(42);
-    }
+    if (isThinking) setOrbeMood('focused');
+    else if (isSpeaking) setOrbeMood('cheeky');
+    else setOrbeMood('happy');
   }, [isThinking, isSpeaking]);
 
-  // Track historical VRAM usage over the last 60 seconds (30 ticks, each 2s)
-  const [vramHistory, setVramHistory] = useState<{ time: string; usage: number }[]>(() => {
-    const initialData = [];
-    const baseUsage = 53;
-    for (let i = 29; i >= 0; i--) {
-      const secondsAgo = i * 2;
-      // Generate slight fluctuations for a realistic initial graph
-      const randomOffset = Math.floor(Math.random() * 5) - 2;
-      initialData.push({
-        time: secondsAgo === 0 ? '0s' : `-${secondsAgo}s`,
-        usage: Math.max(10, Math.min(100, baseUsage + randomOffset)),
-      });
-    }
-    return initialData;
-  });
-
-  // Ticking effect to shift history left every 2 seconds
+  // ─── Fase 2: métricas REALES del servidor (adiós sliders de VRAM/NPU) ───
+  const [serverMetrics, setServerMetrics] = useState<Record<string, unknown>>({});
   useEffect(() => {
-    const interval = setInterval(() => {
-      setVramHistory((prev) => {
-        const nextHistory = prev.slice(1);
-        const updated = nextHistory.map((item, idx) => ({
-          ...item,
-          time: idx === 28 ? '-2s' : `-${(29 - idx) * 2}s`,
-        }));
-        updated.push({
-          time: '0s',
-          usage: vramUsage,
-        });
-        return updated;
-      });
-    }, 2000);
+    const load = () => {
+      fetch('/api/tools/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ toolName: 'getSystemInfo', args: {} }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d && typeof d === 'object' && 'result' in d) {
+            setServerMetrics(d.result as Record<string, unknown>);
+          }
+        })
+        .catch(() => {});
+    };
+    load();
+    const interval = setInterval(load, 15000);
     return () => clearInterval(interval);
-  }, [vramUsage]);
-
-  // Instant response: update the current data point (index 29, "0s") when vramUsage updates
-  useEffect(() => {
-    setVramHistory((prev) => {
-      if (prev.length === 0) return prev;
-      const updated = [...prev];
-      updated[updated.length - 1] = {
-        ...updated[updated.length - 1],
-        usage: vramUsage,
-      };
-      return updated;
-    });
-  }, [vramUsage]);
-
-  // Track historical NPU usage over the last 60 seconds (30 ticks, each 2s)
-  const [npuHistory, setNpuHistory] = useState<{ time: string; usage: number }[]>(() => {
-    const initialData = [];
-    const baseUsage = 42;
-    for (let i = 29; i >= 0; i--) {
-      const secondsAgo = i * 2;
-      // Generate slight fluctuations for a realistic initial graph
-      const randomOffset = Math.floor(Math.random() * 5) - 2;
-      initialData.push({
-        time: secondsAgo === 0 ? '0s' : `-${secondsAgo}s`,
-        usage: Math.max(10, Math.min(100, baseUsage + randomOffset)),
-      });
-    }
-    return initialData;
-  });
-
-  // Ticking effect to shift NPU history left every 2 seconds
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setNpuHistory((prev) => {
-        const nextHistory = prev.slice(1);
-        const updated = nextHistory.map((item, idx) => ({
-          ...item,
-          time: idx === 28 ? '-2s' : `-${(29 - idx) * 2}s`,
-        }));
-        updated.push({
-          time: '0s',
-          usage: npuUsage,
-        });
-        return updated;
-      });
-    }, 2000);
-    return () => clearInterval(interval);
-  }, [npuUsage]);
-
-  // Instant response: update the current NPU data point (index 29, "0s") when npuUsage updates
-  useEffect(() => {
-    setNpuHistory((prev) => {
-      if (prev.length === 0) return prev;
-      const updated = [...prev];
-      updated[updated.length - 1] = {
-        ...updated[updated.length - 1],
-        usage: npuUsage,
-      };
-      return updated;
-    });
-  }, [npuUsage]);
+  }, []);
+  const formatUptime = (s?: unknown) => {
+    const n = typeof s === 'number' ? s : 0;
+    if (n >= 3600) return `${Math.floor(n / 3600)}h ${Math.floor((n % 3600) / 60)}m`;
+    if (n >= 60) return `${Math.floor(n / 60)}m ${Math.floor(n % 60)}s`;
+    return `${n}s`;
+  };
 
   // DB Sync Functions
   const fetchScratchpads = async () => {
@@ -267,20 +180,6 @@ export default function App() {
     }
   };
 
-  const handleAddAuditLog = async (type: string, message: string) => {
-    try {
-      const res = await fetch('/api/logs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type, message })
-      });
-      if (res.ok) {
-        await fetchAgentLogs();
-      }
-    } catch (err) {
-      console.error('Failed to add audit log:', err);
-    }
-  };
 
   const handleClearAgentLogs = async () => {
     try {
@@ -376,8 +275,7 @@ export default function App() {
         exportedAt: new Date().toISOString(),
         localTime: new Date().toString(),
         systemStatus: {
-          vramUsage,
-          npuUsage,
+          ...serverMetrics,
           theme,
           orbeMaterial,
           orbeMood,
@@ -596,32 +494,6 @@ export default function App() {
     }
   };
 
-  // Webhook / Simulated Messaging
-  const handleSimulateWebhook = async (
-    text: string,
-    platform: Platform,
-    sender: string
-  ): Promise<{ replyText: string; timestamp: string }> => {
-    setIsThinking(true);
-    try {
-      const response = await fetch('/api/simulate-webhook', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, platform, sender }),
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to capture simulated response.');
-      }
-
-      const data = await response.json();
-      setIsThinking(false);
-      return data;
-    } catch (err) {
-      setIsThinking(false);
-      throw err;
-    }
-  };
 
   // Integration callbacks
   const handleUpdateConfig = (id: Platform, field: string, value: string) => {
@@ -924,22 +796,18 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
             <div className={`absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-r ${theme === 'light' ? 'from-yellow-500/10 via-zinc-200 to-yellow-500/10' : 'from-yellow-500/20 via-yellow-500/5 to-yellow-500/20'}`} />
           </div>
 
-          {/* Hardware status meter widget from Geometric Balance layout */}
-          <div className={`transition-all duration-350 border p-5 rounded-xl space-y-4 ${
-            vramUsage > 90
-              ? 'border-rose-500 shadow-lg shadow-rose-500/10 bg-rose-50/5 dark:bg-rose-950/5 animate-pulse'
-              : theme === 'light' ? 'bg-white border-zinc-200 shadow-sm' : 'bg-slate-900/50 border-slate-800'
-          }`}>
+          {/* Server metrics REALES — Fase 2: nada simulado */}
+          <div className={`transition-all duration-350 border p-5 rounded-xl space-y-4 ${theme === 'light' ? 'bg-white border-zinc-200 shadow-sm' : 'bg-slate-900/50 border-slate-800'}`}>
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <h3 className="text-xs font-bold text-orange-500 uppercase tracking-wider flex items-center gap-1.5 font-mono">
-                <span className={`w-2.5 h-1.5 rounded inline-block animate-pulse ${vramUsage > 90 ? 'bg-rose-600' : 'bg-orange-600'}`} />
-                Hardware Node Metrics
+                <span className="w-2.5 h-1.5 rounded inline-block bg-emerald-500 animate-pulse" />
+                Server Metrics — Real
               </h3>
               <button
                 onClick={handleGenerateDiagnostics}
                 disabled={isGeneratingDiagnostics || isThinking}
                 className={`text-[10px] font-mono uppercase border rounded px-2.5 py-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1.5 transition-all ${theme === 'light' ? 'bg-orange-50 text-orange-700 border-orange-200 hover:bg-orange-600 hover:text-white' : 'bg-orange-950/20 text-orange-400 border-orange-500/20 hover:bg-orange-600 hover:text-white'}`}
-                title="Assemble deep high-frequency marine diagnostics report into console"
+                title="Informe de diagnóstico con métricas reales del servidor"
               >
                 {isGeneratingDiagnostics ? (
                   <>
@@ -954,312 +822,18 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
                 )}
               </button>
             </div>
-            <div className="space-y-4">
-              <div>
-                <div className={`flex justify-between text-xs mb-1.5 font-mono ${theme === 'light' ? 'text-zinc-600' : 'text-slate-400'}`}>
-                  <span>Neural Processing Unit</span>
-                  <span>{npuUsage}%</span>
-                </div>
-                <div className={`w-full h-1 rounded-full overflow-hidden ${theme === 'light' ? 'bg-zinc-200' : 'bg-slate-800'}`}>
-                  <div 
-                    className="h-full bg-orange-500 rounded-full transition-all duration-500" 
-                    style={{ width: `${npuUsage}%` }}
-                  />
-                </div>
-              </div>
-
-              {/* Real-time NPU load trend line chart */}
-              <div className={`border-t pt-3.5 mt-2 ${theme === 'light' ? 'border-zinc-200' : 'border-slate-800/80'}`}>
-                <div className="flex items-center justify-between mb-2">
-                  <span className={`text-[10px] font-mono uppercase font-bold tracking-wider ${theme === 'light' ? 'text-zinc-500' : 'text-slate-400'}`}>
-                    📈 NPU Processing Trend (Last 60s)
-                  </span>
-                  <span className={`text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded ${
-                    npuUsage > 85 
-                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400' 
-                      : theme === 'light' ? 'bg-orange-50 text-orange-700' : 'bg-slate-950 text-orange-400'
-                  }`}>
-                    Live Ticking
-                  </span>
-                </div>
-                <div className="h-[120px] w-full relative">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={npuHistory} margin={{ top: 5, right: 5, left: -25, bottom: 5 }}>
-                      <CartesianGrid 
-                        strokeDasharray="3 3" 
-                        stroke={theme === 'light' ? '#e4e4e7' : '#1e293b'} 
-                        vertical={false}
-                      />
-                      <XAxis 
-                        dataKey="time" 
-                        stroke={theme === 'light' ? '#71717a' : '#64748b'}
-                        fontSize={9}
-                        tickLine={false}
-                        axisLine={false}
-                        interval={5}
-                      />
-                      <YAxis 
-                        domain={[0, 100]} 
-                        stroke={theme === 'light' ? '#71717a' : '#64748b'}
-                        fontSize={9}
-                        tickLine={false}
-                        axisLine={false}
-                        tickFormatter={(value) => `${value}%`}
-                      />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: theme === 'light' ? '#ffffff' : '#0f172a',
-                          borderColor: theme === 'light' ? '#e4e4e7' : '#1e293b',
-                          borderRadius: '8px',
-                          fontSize: '10px',
-                          color: theme === 'light' ? '#09090b' : '#f8fafc',
-                          fontFamily: 'monospace'
-                        }}
-                        labelStyle={{ color: '#f97316', fontWeight: 'bold' }}
-                      />
-                      <Line
-                        type="monotone"
-                        dataKey="usage"
-                        stroke="#f97316"
-                        strokeWidth={2}
-                        dot={false}
-                        activeDot={{ r: 4, strokeWidth: 0, fill: '#f97316' }}
-                        isAnimationActive={false}
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-              <div>
-                <div className={`flex justify-between text-xs mb-1.5 font-mono ${
-                  vramUsage > 90 
-                    ? 'text-rose-650 dark:text-rose-450 font-bold' 
-                    : theme === 'light' ? 'text-zinc-600' : 'text-slate-400'
-                }`}>
-                  <span className="flex items-center gap-1">
-                    {vramUsage > 90 && <AlertTriangle size={12} className="text-rose-500 animate-bounce shrink-0" />}
-                    Local VRAM Allocation
-                  </span>
-                  <span>{`${((vramUsage * 12) / 100).toFixed(1)}GB / 12GB (${vramUsage}%)`}</span>
-                </div>
-                <div className={`w-full h-1.5 rounded-full overflow-hidden ${theme === 'light' ? 'bg-zinc-200' : 'bg-slate-800'}`}>
-                  <div 
-                    className={`h-full rounded-full transition-all duration-500 ${
-                      vramUsage > 90
-                        ? 'bg-rose-500 dark:bg-rose-600 animate-pulse'
-                        : 'bg-orange-500'
-                    }`}
-                    style={{ width: `${vramUsage}%` }}
-                  />
-                </div>
-              </div>
-
-              {/* Real-time VRAM allocation trend line chart */}
-              <div className={`border-t pt-3.5 mt-2 ${theme === 'light' ? 'border-zinc-200' : 'border-slate-800/80'}`}>
-                <div className="flex items-center justify-between mb-2">
-                  <span className={`text-[10px] font-mono uppercase font-bold tracking-wider ${theme === 'light' ? 'text-zinc-500' : 'text-slate-400'}`}>
-                    📈 VRAM Allocation Trend (Last 60s)
-                  </span>
-                  <span className={`text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded ${
-                    vramUsage > 90 
-                      ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400' 
-                      : theme === 'light' ? 'bg-orange-50 text-orange-700' : 'bg-slate-950 text-orange-400'
-                  }`}>
-                    Live Ticking
-                  </span>
-                </div>
-                <div className="h-[120px] w-full relative">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={vramHistory} margin={{ top: 5, right: 5, left: -25, bottom: 5 }}>
-                      <CartesianGrid 
-                        strokeDasharray="3 3" 
-                        stroke={theme === 'light' ? '#e4e4e7' : '#1e293b'} 
-                        vertical={false}
-                      />
-                      <XAxis 
-                        dataKey="time" 
-                        stroke={theme === 'light' ? '#71717a' : '#64748b'}
-                        fontSize={9}
-                        tickLine={false}
-                        axisLine={false}
-                        interval={5}
-                      />
-                      <YAxis 
-                        domain={[0, 100]} 
-                        stroke={theme === 'light' ? '#71717a' : '#64748b'}
-                        fontSize={9}
-                        tickLine={false}
-                        axisLine={false}
-                        tickFormatter={(value) => `${value}%`}
-                      />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: theme === 'light' ? '#ffffff' : '#0f172a',
-                          borderColor: vramUsage > 90 ? '#ef4444' : (theme === 'light' ? '#e4e4e7' : '#1e293b'),
-                          borderRadius: '8px',
-                          fontSize: '10px',
-                          color: theme === 'light' ? '#09090b' : '#f8fafc',
-                          fontFamily: 'monospace'
-                        }}
-                        labelStyle={{ color: '#f97316', fontWeight: 'bold' }}
-                      />
-                      <ReferenceLine 
-                        y={90} 
-                        stroke="#ef4444" 
-                        strokeDasharray="4 4"
-                        label={{ 
-                          value: 'Caution (90%)', 
-                          fill: '#ef4444', 
-                          fontSize: 8, 
-                          position: 'top',
-                          fontFamily: 'monospace',
-                          fontWeight: 'bold'
-                        }} 
-                      />
-                      <Line
-                        type="monotone"
-                        dataKey="usage"
-                        stroke={vramUsage > 90 ? '#ef4444' : '#f97316'}
-                        strokeWidth={2}
-                        dot={false}
-                        activeDot={{ r: 4, strokeWidth: 0, fill: vramUsage > 90 ? '#ef4444' : '#f97316' }}
-                        isAnimationActive={false}
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-
-              {vramUsage > 90 && (
-                <div className={`p-3 rounded-lg border text-xs font-sans leading-relaxed flex items-start gap-2.5 animate-fadeIn ${
-                  theme === 'light'
-                    ? 'bg-rose-50 border-rose-200 text-rose-800'
-                    : 'bg-rose-950/25 border-rose-900/40 text-rose-300'
-                }`}>
-                  <AlertTriangle size={15} className="text-rose-500 shrink-0 mt-0.5 animate-pulse" />
-                  <div>
-                    <p className="font-bold uppercase tracking-wider text-[10px] mb-0.5 text-rose-700 dark:text-rose-400">⚠️ CAUTION: VRAM CRITICAL</p>
-                    <p className="text-[11px] opacity-90 leading-normal">
-                      Private local assistant models require massive physical buffer overhead. Exceeding 90% allocation risks high thermal throttling, degraded execution speeds, or Out-Of-Memory (OOM) agent core crashes!
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {/* VRAM Simulation controls */}
-              <div className={`border-t pt-3.5 mt-2 space-y-2.5 ${theme === 'light' ? 'border-zinc-200' : 'border-slate-800/80'}`}>
-                <div className="flex items-center justify-between">
-                  <span className={`text-[10px] font-mono uppercase font-bold tracking-wider ${theme === 'light' ? 'text-zinc-500' : 'text-slate-400'}`}>
-                    ⚙️ VRAM Load Simulator
-                  </span>
-                  <span className={`text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded ${
-                    vramUsage > 90 
-                      ? 'bg-rose-500/10 text-rose-600' 
-                      : theme === 'light' ? 'bg-zinc-100 text-zinc-600' : 'bg-slate-950 text-slate-500'
-                  }`}>
-                    Manual Override
-                  </span>
-                </div>
-                
-                <div className="flex items-center gap-3">
-                  <input
-                    type="range"
-                    min="10"
-                    max="100"
-                    value={vramUsage}
-                    onChange={(e) => setVramUsage(Number(e.target.value))}
-                    className="w-full h-1 bg-zinc-300 dark:bg-slate-800 rounded-lg appearance-none cursor-pointer accent-orange-500 focus:outline-none"
-                  />
-                  <span className={`font-mono text-xs w-8 text-right font-bold ${vramUsage > 90 ? 'text-rose-600' : theme === 'light' ? 'text-zinc-700' : 'text-slate-300'}`}>
-                    {vramUsage}%
-                  </span>
-                </div>
-
-                <div className="flex gap-2 justify-end">
-                  <button
-                    onClick={() => setVramUsage(53)}
-                    className={`text-[10px] font-mono px-2 py-1 border rounded transition-all cursor-pointer ${
-                      theme === 'light' 
-                        ? 'bg-zinc-100 hover:bg-zinc-200 border-zinc-300 text-zinc-700' 
-                        : 'bg-slate-950 hover:bg-slate-850 border-slate-800 text-slate-400'
-                    }`}
-                  >
-                    Rest (53%)
-                  </button>
-                  <button
-                    onClick={() => setVramUsage(95)}
-                    className={`text-[10px] font-mono px-2.5 py-1 border rounded transition-all font-bold cursor-pointer flex items-center gap-1 ${
-                      vramUsage === 95
-                        ? 'bg-rose-600 border-rose-500 text-white shadow-sm'
-                        : theme === 'light'
-                        ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
-                        : 'bg-rose-950/30 hover:bg-rose-900/40 border-rose-900/50 text-rose-400'
-                    }`}
-                  >
-                    <AlertTriangle size={10} className={vramUsage === 95 ? 'animate-bounce' : ''} />
-                    Stress Test (95%)
-                  </button>
-                </div>
-              </div>
-
-              {/* NPU Simulation controls */}
-              <div className={`border-t pt-3.5 mt-2 space-y-2.5 ${theme === 'light' ? 'border-zinc-200' : 'border-slate-800/80'}`}>
-                <div className="flex items-center justify-between">
-                  <span className={`text-[10px] font-mono uppercase font-bold tracking-wider ${theme === 'light' ? 'text-zinc-500' : 'text-slate-400'}`}>
-                    ⚙️ NPU Load Simulator
-                  </span>
-                  <span className={`text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded ${
-                    npuUsage > 85 
-                      ? 'bg-amber-500/10 text-amber-600' 
-                      : theme === 'light' ? 'bg-zinc-100 text-zinc-600' : 'bg-slate-950 text-slate-500'
-                  }`}>
-                    Manual Override
-                  </span>
-                </div>
-                
-                <div className="flex items-center gap-3">
-                  <input
-                    type="range"
-                    min="10"
-                    max="100"
-                    value={npuUsage}
-                    onChange={(e) => setNpuUsage(Number(e.target.value))}
-                    className="w-full h-1 bg-zinc-300 dark:bg-slate-800 rounded-lg appearance-none cursor-pointer accent-orange-500 focus:outline-none"
-                  />
-                  <span className={`font-mono text-xs w-8 text-right font-bold ${npuUsage > 85 ? 'text-amber-600' : theme === 'light' ? 'text-zinc-700' : 'text-slate-300'}`}>
-                    {npuUsage}%
-                  </span>
-                </div>
-
-                <div className="flex gap-2 justify-end">
-                  <button
-                    onClick={() => setNpuUsage(42)}
-                    className={`text-[10px] font-mono px-2 py-1 border rounded transition-all cursor-pointer ${
-                      theme === 'light' 
-                        ? 'bg-zinc-100 hover:bg-zinc-200 border-zinc-300 text-zinc-700' 
-                        : 'bg-slate-950 hover:bg-slate-850 border-slate-800 text-slate-400'
-                    }`}
-                  >
-                    Rest (42%)
-                  </button>
-                  <button
-                    onClick={() => setNpuUsage(90)}
-                    className={`text-[10px] font-mono px-2.5 py-1 border rounded transition-all font-bold cursor-pointer flex items-center gap-1 ${
-                      npuUsage === 90
-                        ? 'bg-amber-600 border-amber-500 text-white shadow-sm'
-                        : theme === 'light'
-                        ? 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-700'
-                        : 'bg-amber-950/30 hover:bg-amber-900/40 border-amber-900/50 text-amber-400'
-                    }`}
-                  >
-                    Stress Test (90%)
-                  </button>
-                </div>
-              </div>
-
+            <div className={`grid grid-cols-2 gap-x-4 gap-y-2 text-xs font-mono ${theme === 'light' ? 'text-zinc-600' : 'text-slate-400'}`}>
+              <div>Runtime: <span className="font-bold">{String(serverMetrics.os ?? '—')}</span></div>
+              <div>Node: <span className="font-bold">{String(serverMetrics.nodeVersion ?? '—')}</span></div>
+              <div>Heap: <span className="font-bold">{String(serverMetrics.memoryHeapUsed ?? '—')}</span></div>
+              <div>Uptime: <span className="font-bold">{formatUptime(serverMetrics.uptimeSeconds)}</span></div>
+              <div>Scratchpads: <span className="font-bold">{String(serverMetrics.scratchpadCount ?? '—')}</span></div>
+              <div>Logs auditados: <span className="font-bold">{String(serverMetrics.activeLogsCount ?? '—')}</span></div>
             </div>
+            <p className={`text-[10px] leading-relaxed ${theme === 'light' ? 'text-zinc-500' : 'text-zinc-500'}`}>
+              Integraciones del servidor: {String(serverMetrics.integrations ?? '—')}. Sin telemetría simulada: si una métrica no puede medirse, no se muestra.
+            </p>
           </div>
-
           {/* Interactive Chat Console */}
           <div className="flex-1">
             <InteractiveConsole
@@ -1286,61 +860,9 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
             setOrbeMaterial={setOrbeMaterial}
           />
 
-          {/* Orbiter Core (The Orbiter Core - Agent OS Engine) */}
-          <section className="space-y-4">
-            <OrbiterPlayground
-              theme={theme}
-              setOrbeMaterial={setOrbeMaterial}
-              setVramUsage={setVramUsage}
-              setNpuUsage={setNpuUsage}
-              setIsThinking={setIsThinking}
-              onRefreshLogs={fetchAgentLogs}
-            />
-          </section>
-
-          {/* Tool Registry Manifesto & Custom SDK Extensions */}
-          <section className="space-y-4">
-            <ToolRegistryManifesto theme={theme} />
-          </section>
-
-          {/* Permission & Covenant System */}
-          <section className="space-y-4">
-            <PermissionCovenantEngine 
-              theme={theme} 
-              setOrbeMaterial={setOrbeMaterial} 
-              onAddAuditLog={handleAddAuditLog}
-            />
-          </section>
-
-          {/* Microkernel DAG & Plan IR Visualizer */}
-          <section className="space-y-4">
-            <MicrokernelVisualizer
-              theme={theme}
-              setOrbeMaterial={setOrbeMaterial}
-              setVramUsage={setVramUsage}
-              setNpuUsage={setNpuUsage}
-              setIsThinking={setIsThinking}
-              onAddAuditLog={handleAddAuditLog}
-            />
-          </section>
-
           {/* KERNEL REAL DEL SERVIDOR — misiones planificadas con LLM y ejecutadas bajo el Covenant */}
           <section className="space-y-4">
-            <RealKernelPanel theme={theme} />
-          </section>
-
-          {/* Sovereign Kernel L0 Control Panel — SIMULACIÓN del kernel del navegador */}
-          <section className="space-y-4">
-            <p className={`text-[10px] uppercase tracking-widest ${theme === 'light' ? 'text-zinc-400' : 'text-zinc-500'}`}>
-              ⚠️ Simulación · kernel de navegador (teatro) — el kernel real opera en el panel superior
-            </p>
-            <SovereignKernelControl
-              theme={theme}
-              setOrbeMaterial={setOrbeMaterial}
-              setVramUsage={setVramUsage}
-              setNpuUsage={setNpuUsage}
-              onAddAuditLog={handleAddAuditLog}
-            />
+            <RealKernelPanel theme={theme} onOrbMaterial={setOrbeMaterial} />
           </section>
 
           {/* Section: Aglaia Agent Reasoner, Scratchpads & Persistent SQLite Hub */}
@@ -2015,17 +1537,6 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
                 />
               ))}
             </div>
-          </section>
-
-          {/* Simulated Sandbox Webhooks */}
-          <section className="space-y-4 mt-8 pb-4">
-            <div className="flex items-center gap-2">
-              <span className={`p-1.5 rounded-lg border transition-all ${theme === 'light' ? 'bg-yellow-100 text-yellow-800 border-yellow-200' : 'bg-yellow-950/20 text-yellow-500 border-yellow-500/10'}`}>
-                <Radio size={16} className="text-yellow-600" />
-              </span>
-              <h2 className={`text-xl font-bold font-display transition-all ${theme === 'light' ? 'text-zinc-900' : 'text-slate-100'}`}>Simulador Sandbox Interactivo</h2>
-            </div>
-            <SimulationPlatform onSimulateMessage={handleSimulateWebhook} theme={theme} />
           </section>
 
           {/* Pro-Tip helper callout on local storage from template */}
