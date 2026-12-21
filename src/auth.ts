@@ -59,8 +59,8 @@ export function pruneExpiredSessions(store: AuthStore): number {
   while (store.sessions.size > MAX_SESSIONS) {
     const oldest = [...store.sessions.entries()].sort((a, b) => a[1] - b[1])[0];
     if (!oldest) break;
-    store.sessions.delete(oldest[0]);
-    store.roles.delete(oldest[0]);
+    store.sessions.delete(oldest);
+    store.roles.delete(oldest);
     removed++;
   }
   return removed;
@@ -187,6 +187,9 @@ export function createLoginHandler(apiKey: string, store: AuthStore, creatorKey 
     res.cookie(SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: "strict",
+      // Hardening 2026-12-21: detrás de proxy TLS (con AGLAIA_TRUST_PROXY=1)
+      // la cookie solo viaja por HTTPS; en HTTP local sigue funcionando.
+      secure: req.secure,
       path: "/",
       maxAge: SESSION_TTL_MS,
     });
