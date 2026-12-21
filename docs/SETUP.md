@@ -66,7 +66,7 @@ AGLAIA_CREATOR_NAME="su Excelencia"
 ### 3.2 Telegram (puente `@Aglaiaaibot`)
 
 ```bash
-# 1. Hablé con @BotFather → /newbot → guardá el token:
+# 1. Hablá con @BotFather → /newbot → guardá el token:
 TELEGRAM_BOT_TOKEN="123456:ABC..."
 
 # 2. Mandale un mensaje a tu bot y obtené tu chat_id:
