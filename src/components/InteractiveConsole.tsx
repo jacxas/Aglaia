@@ -312,23 +312,37 @@ export default function InteractiveConsole({ messages, setMessages, onSpeakText,
                     )}
                     {msg.sources && msg.sources.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
-                        {msg.sources.slice(0, 6).map((src, sIdx) => (
-                          <a
-                            key={`${src.uri}-${sIdx}`}
-                            href={src.uri}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border transition-colors max-w-[230px] ${
-                              theme === 'light'
-                                ? 'bg-zinc-50 hover:bg-emerald-50 border-zinc-200 text-zinc-700 hover:text-emerald-700'
-                                : 'bg-zinc-900/80 hover:bg-emerald-950/40 border-zinc-800 text-slate-300 hover:text-emerald-300'
-                            }`}
-                            title={src.uri}
-                          >
-                            <ExternalLink size={9} className="shrink-0" />
-                            <span className="truncate">{src.title}</span>
-                          </a>
-                        ))}
+                        {msg.sources.slice(0, 6).map((src, sIdx) => {
+                          // Hardening 2026-12-21: la URI viene de fuentes de
+                          // grounding del LLM; solo se enlazan esquemas http(s)
+                          // para excluir javascript:/data: y similares.
+                          const safeUri = typeof src.uri === 'string' && /^https?:\/\//i.test(src.uri) ? src.uri : null;
+                          return safeUri ? (
+                            <a
+                              key={`${src.uri}-${sIdx}`}
+                              href={safeUri}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border transition-colors max-w-[230px] ${
+                                theme === 'light'
+                                  ? 'bg-zinc-50 hover:bg-emerald-50 border-zinc-200 text-zinc-700 hover:text-emerald-700'
+                                  : 'bg-zinc-900/80 hover:bg-emerald-950/40 border-zinc-800 text-slate-300 hover:text-emerald-300'
+                              }`}
+                              title={src.uri}
+                            >
+                              <ExternalLink size={9} className="shrink-0" />
+                              <span className="truncate">{src.title}</span>
+                            </a>
+                          ) : (
+                            <span
+                              key={`${src.uri}-${sIdx}`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border max-w-[230px] opacity-60"
+                              title={src.uri}
+                            >
+                              <span className="truncate">{src.title}</span>
+                            </span>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
