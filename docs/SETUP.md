@@ -22,9 +22,10 @@ git clone https://github.com/jacxas/Aglaia.git
 cd Aglaia
 npm install
 
-cp .env.example .env      # y editá los valores (sección 3)
+# Windows (CMD/PowerShell): copy .env.example .env   (o: Copy-Item .env.example .env)
+cp .env.example .env      # y editá los valores (sección 3) — ¡la GEMINI_API_KEY viaja comentada a propósito!
 
-npm run dev               # desarrollo (Vite middleware) → http://localhost:3000
+npm run dev               # desarrollo (Vite middleware) → http://localhost:3001
 ```
 
 Producción:
@@ -144,8 +145,14 @@ LLM_EMBEDDING_MODEL=nomic-embed-text
 
 | Síntoma | Causa | Solución |
 | --- | --- | --- |
-| `node:sqlite` not found | Node < 22.5 | actualizá Node |
+| `node:sqlite` not found | Node < 22.5 | actualizá Node (verificá con `node -v`) |
+| `configured: true` pero el chat falla con `API key not valid` / `fetch failed` | **placeholder sin editar en `.env`** (`GEMINI_API_KEY="MY_GEMINI_API_KEY"`) | poné tu clave real de AI Studio en `.env` (desde el PR de setup los placeholders van comentados — si tu `.env` es de antes, corregilo a mano) |
+| Abre `localhost:3000` y no carga nada | la guía vieja decía 3000 | **el puerto es 3001** (dev y producción) |
+| `'cp' is not recognized` en Windows | Windows no trae `cp` | usá `copy .env.example .env` |
+| `GEMINI_API_KEY environment variable is not defined` | no hay clave en `.env` (o el `.env` no existe) | creá `.env` desde `.env.example` y descomentá/definí tu clave |
+| Primera vez de `npm run electron:dist` tarda mucho | electron-builder descarga Electron/NSIS (~100 MB) | esperá; los siguientes builds usan caché |
 | El bot responde a desconocidos | falta whitelist | `AGLAIA_TELEGRAM_ALLOWED_CHATS` + `WHITELIST=1` |
 | `binaryExists:false` | falta el binario | colocá `llama-server` en `./bin/` y chmod +x |
 | Descarga de modelo rechazada | SSRF guard | solo hosts públicos, o `AGLAIA_ALLOW_PRIVATE_MODEL_HOSTS=1` en lab |
 | Bind no accesible desde otra máquina | default `127.0.0.1` sin API key | definí `AGLAIA_API_KEY` (bind 0.0.0.0 protegido) o `AGLAIA_HOST` |
+| `POST /api/autoheal/scan` → 403 | healers deshabilitados por diseño | `AGLAIA_ENABLE_HEALERS=1` (y `AGLAIA_API_KEY` definida) |

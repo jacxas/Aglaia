@@ -465,6 +465,23 @@ app.post("/api/chat", chatRateLimit, async (req, res) => {
     });
   } catch (err: any) {
     console.error("🔱 Aglaia API Error:", err);
+    // Errores de setup con mensaje accionable (Fase 3.5+: el "no funciona" clásico
+    // era un placeholder de GEMINI_API_KEY sin editar o una clave ausente).
+    const msg = String(err?.message || "");
+    if (msg.includes("GEMINI_API_KEY environment variable")) {
+      res.status(503).json({
+        error:
+          "Sin GEMINI_API_KEY no hay IA configurada. Creá .env desde .env.example, definí tu clave de Google AI Studio y reiniciá. Más info: docs/SETUP.md §3.",
+      });
+      return;
+    }
+    if (/API key not valid|API_KEY_INVALID/i.test(msg)) {
+      res.status(503).json({
+        error:
+          "Tu GEMINI_API_KEY es inválida (placeholder sin editar o clave revocada). Corregila en .env y reiniciá. Más info: docs/SETUP.md §5.",
+      });
+      return;
+    }
     res.status(500).json({ error: err.message || "La conexión con la divinidad de Aglaia se ha atenuado." });
   }
 });
