@@ -12,6 +12,7 @@ import TerminalSetup from './components/TerminalSetup';
 import IntegrationCard from './components/IntegrationCard';
 import SimulationPlatform from './components/SimulationPlatform';
 import SovereignKernelControl from './components/SovereignKernelControl';
+import RealKernelPanel from './components/RealKernelPanel';
 import AgentAnalyticsDashboard from './components/AgentAnalyticsDashboard';
 import AgentLogTimeline from './components/AgentLogTimeline';
 import TaskQueuePanel from './components/TaskQueuePanel';
@@ -680,18 +681,35 @@ export default function App() {
 
     try {
       // Gather precise current metrics
-      const activeNpu = `${npuUsage}%`;
-      const activeVram = `${((vramUsage * 12) / 100).toFixed(1)}GB / 12GB (${vramUsage}%)`;
+      // Fase 1: métricas REALES del servidor vía el dispatcher del kernel.
+      // Nada de VRAM/NPU inventadas que contaminen el prompt.
+      let sysInfo: Record<string, unknown> = {};
+      try {
+        const sysRes = await fetch('/api/tools/execute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ toolName: 'getSystemInfo', args: {} }),
+        });
+        if (sysRes.ok) {
+          const sysData = await sysRes.json();
+          sysInfo = (sysData && typeof sysData === 'object' && 'result' in sysData && sysData.result && typeof sysData.result === 'object')
+            ? (sysData.result as Record<string, unknown>)
+            : (sysData as Record<string, unknown>);
+        }
+      } catch { /* el diagnóstico continúa solo con lo verificable */ }
       const activeInts = integrations.map(i => `${i.name}: ${i.status}`).join(', ');
 
-      const systemPrompt = `Please generate an AI-formatted diagnostics report and summary of our local system status, hardware metrics, and current integration statuses. Keep it very engaging, bold, and in your characteristic formal and aristocratic voice (Aglaia)!
-Here are the current raw specifications:
-- NPU Neural Processing: ${activeNpu}
-- VRAM Usage: ${activeVram}
-- Network Privacy Guard: Enabled (100% Encrypted)
-- Local Engine Latency: 12ms
-- Active Integrations Count: ${activeIntegrationsCount} of 4
-- Integrations List: [${activeInts}]
+      const systemPrompt = `Please generate an AI-formatted diagnostics report and summary of our local system status and current integration statuses. Keep it very engaging, bold, and in your characteristic formal and aristocratic voice (Aglaia)!
+Here are the current REAL specifications (measured from the server, not simulated):
+- Runtime: ${sysInfo.os ?? 'unknown'} · Node ${sysInfo.nodeVersion ?? 'unknown'}
+- Node heap memory: ${sysInfo.memoryHeapUsed ?? 'unavailable'}
+- Server uptime: ${sysInfo.uptimeSeconds != null ? `${sysInfo.uptimeSeconds}s` : 'unavailable'}
+- Database: ${sysInfo.database ?? 'SQLite (aglaia_data.db)'}
+- Scratchpads stored: ${sysInfo.scratchpadCount ?? 'n/a'} · Audit log entries: ${sysInfo.activeLogsCount ?? 'n/a'}
+- Integrations configured on server: ${sysInfo.integrations ?? 'none'}
+- UI integration toggles (user-side switches, NOT necessarily configured on the server): ${activeIntegrationsCount} of 4 · [${activeInts}]
+
+IMPORTANT: There is no NPU, GPU or VRAM telemetry in this environment. Do NOT invent VRAM, NPU, latency or encryption figures. If a metric cannot be measured, state explicitly that it is unavailable.
 - Always On Mode: Private Local Access
 
 Format the report beautifully with cool monospace bullets, elegant symbols, and make sure it summarizes everything cleanly.`;
@@ -1306,8 +1324,16 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
             />
           </section>
 
-          {/* Sovereign Kernel L0 Control Panel */}
+          {/* KERNEL REAL DEL SERVIDOR — misiones planificadas con LLM y ejecutadas bajo el Covenant */}
           <section className="space-y-4">
+            <RealKernelPanel theme={theme} />
+          </section>
+
+          {/* Sovereign Kernel L0 Control Panel — SIMULACIÓN del kernel del navegador */}
+          <section className="space-y-4">
+            <p className={`text-[10px] uppercase tracking-widest ${theme === 'light' ? 'text-zinc-400' : 'text-zinc-500'}`}>
+              ⚠️ Simulación · kernel de navegador (teatro) — el kernel real opera en el panel superior
+            </p>
             <SovereignKernelControl
               theme={theme}
               setOrbeMaterial={setOrbeMaterial}

@@ -276,6 +276,54 @@ export async function generateLlmPlan(
   }
 }
 
+/**
+ * Fase 1 — planificador sobre el catálogo WEB real.
+ *
+ * Igual bucle function-calling que `generateLlmPlan`, pero sin `DesktopAgent`:
+ * las tools vienen del Tool Registry V2 del servidor (solo las que el dispatcher
+ * web ejecuta de verdad) y el fallback lo provee el Mission Compiler.
+ */
+export async function generateWebPlan(
+  goal: string,
+  sessionId: string,
+  tools: ToolManifest[],
+  heuristicFallback: (goal: string) => RawPlanStep[] | null
+): Promise<LlmPlanResult> {
+  const status = getLlmStatus();
+
+  const fallbackResult = (error?: string): LlmPlanResult => {
+    const fb = heuristicFallback(goal);
+    if (!fb || fb.length === 0) {
+      return { steps: [], source: 'fallback', provider: 'heuristic', error: error || 'Sin LLM configurado y el goal no es compilable por el Mission Compiler.' };
+    }
+    const steps = validatePlanSteps(fb, tools, sessionId);
+    return {
+      steps: steps ?? [],
+      source: 'fallback',
+      provider: 'heuristic',
+      error: steps ? error : (error || 'El fallback produjo pasos con tools fuera del catálogo web.'),
+    };
+  };
+
+  if (!status.configured) {
+    return fallbackResult();
+  }
+
+  try {
+    const plan =
+      status.provider === 'gemini'
+        ? await planWithGemini(goal, sessionId, tools)
+        : await planWithOpenAICompatible(goal, sessionId, tools);
+
+    if (plan && plan.length > 0) {
+      return { steps: plan, source: 'llm', provider: status.provider };
+    }
+    return fallbackResult('LLM returned no valid plan_execution call');
+  } catch (err: any) {
+    return fallbackResult(err?.message || String(err));
+  }
+}
+
 // Re-exported for tests and the UI's planner panel.
 export { PLAN_FUNCTION_DECLARATION, buildSystemPrompt, validatePlanSteps };
 export type { RawPlanStep };
