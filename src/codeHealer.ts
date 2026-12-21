@@ -451,6 +451,19 @@ export async function applyPatch(
 
   if (chatId && patch.status === "pending") {
     const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+    const autoApprove = process.env.AGLAIA_HEALERS_AUTOAPPROVE === "1";
+    if (!token && !autoApprove) {
+      // Hardening 2026-12-21 (fail-closed): antes, sin token de Telegram la
+      // confirmación se saltaba y el parche del LLM se aplicaba solo con un
+      // chatId cualquiera del body. Ahora se exige confirmación real vía
+      // Telegram O un opt-in explícito de despliegue.
+      return {
+        ok: false,
+        message:
+          "Confirmación imposible: TELEGRAM_BOT_TOKEN no está configurado y AGLAIA_HEALERS_AUTOAPPROVE no está activo. " +
+          "El parche NO se aplica (fail-closed). Configura Telegram o define AGLAIA_HEALERS_AUTOAPPROVE=1 para aprobar sin confirmación.",
+      };
+    }
     if (token) {
       const approved = await sendTelegramConfirmation(
         token,
