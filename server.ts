@@ -4,8 +4,11 @@ import dotenv from "dotenv";
 import { createAuthStore, createAuthMiddleware, createLoginHandler, createCheckHandler } from "./src/auth";
 import { registerWebTools, guardToolCall, kernelRecordOutcome, kernelStatus, redactSecretsText, redactFullPipeline } from "./src/kernel/guard";
 import { globalMissionCompiler } from "./src/kernel/mission-compiler";
+import { globalToolRegistryV2 } from "./src/kernel/tool-registry.v2";
 import { globalCapabilityGraph } from "./src/kernel/capability-graph";
-import { executeMission } from "./src/kernel/missionRunner";
+import { executeMission, executePlannedMission } from "./src/kernel/missionRunner";
+import { generateWebPlan } from "./src/llmPlanner";
+import type { ToolManifest } from "./src/orbiter_kernel";
 import { GoogleGenAI, Type, FunctionDeclaration } from "@google/genai";
 import { dbService } from "./src/db";
 import { TOOL_REGISTRY, OrbiterCore } from "./src/orbiter";
@@ -381,12 +384,17 @@ const getSystemInfo = async () => {
     os: os === 'win32' ? 'Windows' : os === 'darwin' ? 'macOS' : 'Linux / Cloud Run Container',
     nodeVersion: process.version,
     memoryHeapUsed: `${freeMem}MB / ${totalMem}MB`,
+    uptimeSeconds: Math.round(process.uptime()),
     database: "SQLite 3 (aglaia_data.db)",
     scratchpadCount: scratchpads.length,
     activeLogsCount: logsCount,
-    vramAllocated: "6.36GB (53%)",
-    npuAllocated: "3.28 TOPS (42%)",
-    activePlatformLinks: "Discord, Telegram, Slack"
+    // Fase 1: métricas REALES. Nada de VRAM/NPU inventadas — si no hay GPU/NPU
+    // monitoreable, no se reporta. Integraciones: solo las de verdad configuradas.
+    integrations: [
+      ...(process.env.TELEGRAM_BOT_TOKEN?.trim() ? ["Telegram"] : []),
+      ...(process.env.GEMINI_API_KEY?.trim() ? ["Gemini"] : []),
+      ...(process.env.LLM_BASE_URL?.trim() ? ["LLM local"] : []),
+    ].join(", ") || "ninguna configurada"
   };
 };
 
@@ -1072,22 +1080,98 @@ app.post("/api/kernel/mission/compile", (req, res) => {
   }
 });
 
-// --- Mission Runner (port): EJECUTA una misión compilada paso a paso.
-// Cada paso pasa por el kernel guard (Policy → Trust/Permission → Redaction)
-// y deja bloque MISSION_* en el Audit Ledger. Parada: veto → halted, fallo → failed.
-app.post("/api/kernel/mission/execute", missionRateLimit, async (req, res) => {
+// --- Fase 1: el planner LLM REAL alcanza la web. Catálogo = solo las tools que
+// el dispatcher web ejecuta de verdad; fallback = Mission Compiler (heurístico).
+app.post("/api/kernel/plan", missionRateLimit, async (req, res) => {
   const goal = typeof req.body?.goal === "string" ? req.body.goal.trim() : "";
-  const paramsByTool = (req.body?.params && typeof req.body.params === "object") ? req.body.params : {};
   if (!goal) {
     return res.status(400).json({ error: "goal es requerido." });
   }
   try {
-    const result = await executeMission({
-      goal,
-      paramsByTool,
-      source: "api",
-      dispatch: executeWebTool,
-    });
+    const webExecutable = new Set<string>([
+      ...REAL_DESKTOP_TOOLS,
+      "getSystemInfo", "getEleganceWisdom", "calculateExpression",
+      "writeScratchpad", "readScratchpad", "listScratchpads",
+      "compactDatabase", "databaseStats",
+    ]);
+    const catalog = globalToolRegistryV2
+      .list()
+      .filter((t) => webExecutable.has(t.id))
+      .map((t) => ({
+        id: t.id,
+        name: t.id,
+        domain: "web",
+        execution: "local",
+        risk: t.risk,
+        sensitivity: t.maxSensitivity,
+        description: t.description,
+        inputSchema: t.inputSchema,
+        outputSchema: {},
+        handler: async () => ({}),
+      } as unknown as ToolManifest));
+
+    const heuristicFallback = (g: string) => {
+      const compilation = globalMissionCompiler.compile(g);
+      if (!compilation.manifest || !compilation.manifest.valid) return null;
+      return compilation.manifest.steps.map((s) => ({
+        tool: s.toolId,
+        input: s.params ?? {},
+        reason: "paso del manifiesto compilado",
+      }));
+    };
+
+    const plan = await generateWebPlan(goal, "web", catalog, heuristicFallback);
+    const steps = plan.steps.map((s) => ({
+      toolId: s.capabilityName,
+      params: (s.input && typeof s.input === "object") ? s.input : {},
+    }));
+    res.json({ source: plan.source, provider: plan.provider, error: plan.error, steps });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Kernel plan failed" });
+  }
+});
+
+// --- Mission Runner (port): EJECUTA una misión paso a paso.
+// Dos entradas: { goal } (la compila el Mission Compiler) o { steps: [{toolId, params}] }
+// explícitos (plan del LLM real vía /api/kernel/plan). Cada paso pasa por el kernel
+// guard (Policy → Trust/Permission → Redaction) y deja bloque MISSION_* en el ledger.
+// Parada: veto → halted, fallo → failed.
+app.post("/api/kernel/mission/execute", missionRateLimit, async (req, res) => {
+  const goal = typeof req.body?.goal === "string" ? req.body.goal.trim() : "";
+  const paramsByTool = (req.body?.params && typeof req.body.params === "object") ? req.body.params : {};
+  const rawSteps = Array.isArray(req.body?.steps) ? req.body.steps : null;
+  if (!goal && !rawSteps) {
+    return res.status(400).json({ error: "goal o steps es requerido." });
+  }
+  try {
+    let result;
+    if (rawSteps) {
+      const planned = (rawSteps as unknown[])
+        .filter((s): s is Record<string, unknown> =>
+          Boolean(s) && typeof s === "object" && typeof (s as any).toolId === "string")
+        .map((s) => ({
+          toolId: String((s as any).toolId),
+          params: ((s as any).params && typeof (s as any).params === "object") ? (s as any).params : {},
+        }))
+        .slice(0, 25);
+      if (planned.length === 0) {
+        return res.status(400).json({ error: "steps debe incluir al menos un paso válido { toolId, params? }." });
+      }
+      result = await executePlannedMission({
+        steps: planned,
+        goal: goal || undefined,
+        plannedBy: req.body?.plannedBy === "llm" ? "llm" : "manual",
+        source: "api",
+        dispatch: executeWebTool,
+      });
+    } else {
+      result = await executeMission({
+        goal,
+        paramsByTool,
+        source: "api",
+        dispatch: executeWebTool,
+      });
+    }
     const httpStatus = result.status === "completed" ? 200 : result.status === "halted" ? 403 : 422;
     res.status(httpStatus).json(result);
   } catch (err: any) {
