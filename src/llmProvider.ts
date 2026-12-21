@@ -120,3 +120,72 @@ export async function callOpenAICompatibleChat(params: {
     rawMessage: message,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Gemini nativo para TEXTO plano (healers y consumidores simples).
+// Fase 3: los healers solo implementaban el camino openai-compatible — con
+// GEMINI_API_KEY configurada devolvían "No hay proveedor LLM configurado".
+// ---------------------------------------------------------------------------
+
+export async function callGeminiText(params: {
+  systemPrompt?: string;
+  userPrompt: string;
+  temperature?: number;
+  model?: string;
+}): Promise<string> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) throw new Error("GEMINI_API_KEY no configurada.");
+  const model = params.model || getLlmStatus().model || "gemini-4-hydrogen";
+
+  const body: Record<string, any> = {
+    contents: [{ role: "user", parts: [{ text: params.userPrompt }] }],
+    generationConfig: { temperature: params.temperature ?? 0.3 },
+  };
+  if (params.systemPrompt) {
+    body.systemInstruction = { parts: [{ text: params.systemPrompt }] };
+  }
+
+  // Hardening: la API key viaja por header (x-goog-api-key), nunca en la URL.
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify(body),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Gemini generateContent error ${res.status}: ${errText}`);
+  }
+
+  const data: any = await res.json();
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  const text = parts.map((p: any) => (typeof p?.text === "string" ? p.text : "")).join("");
+  if (!text) throw new Error("Gemini no devolvió texto.");
+  return text;
+}
+
+/** Router único de texto por proveedor activo (Gemini real u openai-compatible). */
+export async function callLlmText(params: {
+  systemPrompt?: string;
+  userPrompt: string;
+  temperature?: number;
+}): Promise<{ text: string; provider: "gemini" | "openai-compatible" }> {
+  const status = getLlmStatus();
+  if (!status.configured) {
+    throw new Error("No hay proveedor LLM configurado (GEMINI_API_KEY o LLM_BASE_URL).");
+  }
+  if (status.provider === "gemini") {
+    return { text: await callGeminiText(params), provider: "gemini" };
+  }
+  const result = await callOpenAICompatibleChat({
+    messages: [
+      ...(params.systemPrompt ? [{ role: "system" as const, content: params.systemPrompt }] : []),
+      { role: "user" as const, content: params.userPrompt },
+    ],
+    temperature: params.temperature,
+  });
+  return { text: result.content, provider: "openai-compatible" };
+}

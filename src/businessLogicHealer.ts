@@ -3,6 +3,7 @@ import path from "path";
 import { execSync } from "child_process";
 import {
   callOpenAICompatibleChat,
+  callLlmText,
   getLlmStatus,
   OpenAIMessage,
 } from "./llmProvider";
@@ -257,7 +258,7 @@ async function generateBusinessImprovement(
 } | null> {
   const llmStatus = getLlmStatus();
 
-  if (llmStatus.provider !== "openai-compatible" || !llmStatus.configured) {
+  if (!llmStatus.configured) {
     return null;
   }
 
@@ -322,6 +323,16 @@ Requisitos:
   ];
 
   try {
+    if (llmStatus.provider === "gemini") {
+      // Fase 3: Gemini real via REST (key por header, no en la URL).
+      const { text } = await callLlmText({
+        systemPrompt: prompt,
+        userPrompt: `Propón una mejora de lógica para ${pattern.toolName} que prevenga: ${pattern.errorMessage}`,
+        temperature: 0.3,
+      });
+      return parseBusinessProposal(text, pattern, targetFile);
+    }
+
     const result = await callOpenAICompatibleChat({
       messages,
       temperature: 0.3,

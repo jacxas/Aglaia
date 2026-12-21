@@ -282,24 +282,23 @@ ACCIONES: <id1,id2,... o NINGUNA>
 RAZÓN: <texto breve>`;
 
   try {
-    const { callOpenAICompatibleChat, getLlmStatus } = await import("./llmProvider");
+    const { callLlmText, getLlmStatus } = await import("./llmProvider");
     const llmStatus = getLlmStatus();
 
-    if (llmStatus.provider === "openai-compatible" && llmStatus.configured) {
-      const result = await callOpenAICompatibleChat({
-        messages: [
-          { role: "system", content: prompt },
-          { role: "user", content: "Analiza el error y sugiere la acción de reparación." },
-        ],
-        temperature: 0.3,
-      });
-      return parseLLMDiagnosis(result.content, result.toolCalls);
+    if (!llmStatus.configured) {
+      return {
+        reasoning: "No hay proveedor LLM configurado para diagnóstico automático.",
+        relevantActionIds: [],
+      };
     }
 
-    return {
-      reasoning: "No hay proveedor LLM configurado para diagnóstico automático.",
-      relevantActionIds: [],
-    };
+    // Fase 3: router único — Gemini real (REST) u openai-compatible, según config.
+    const result = await callLlmText({
+      systemPrompt: prompt,
+      userPrompt: "Analiza el error y sugiere la acción de reparación.",
+      temperature: 0.3,
+    });
+    return parseLLMDiagnosis(result.text, []);
   } catch (err: any) {
     return {
       reasoning: `Error consultando LLM para diagnóstico: ${err.message}`,
