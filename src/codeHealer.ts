@@ -3,6 +3,7 @@ import path from "path";
 import { execSync } from "child_process";
 import {
   callOpenAICompatibleChat,
+  callLlmText,
   getLlmStatus,
   OpenAIMessage,
 } from "./llmProvider";
@@ -272,7 +273,7 @@ async function diagnoseWithLLM(
 ): Promise<{ reasoning: string; proposedFix: string; confidence: number }> {
   const llmStatus = getLlmStatus();
 
-  if (llmStatus.provider !== "openai-compatible" || !llmStatus.configured) {
+  if (!llmStatus.configured) {
     return {
       reasoning: "No hay proveedor LLM configurado para diagnóstico de código.",
       proposedFix: "",
@@ -317,6 +318,16 @@ Requisitos para la corrección:
   ];
 
   try {
+    if (llmStatus.provider === "gemini") {
+      // Fase 3: Gemini real via REST (key por header, no en la URL).
+      const { text } = await callLlmText({
+        systemPrompt: prompt,
+        userPrompt: `Corrige el error en ${issue.file}.`,
+        temperature: 0.2,
+      });
+      return parseLLMDiagnosis(text, []);
+    }
+
     const result = await callOpenAICompatibleChat({
       messages,
       temperature: 0.2,
