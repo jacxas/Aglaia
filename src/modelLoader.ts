@@ -106,6 +106,38 @@ export interface DownloadProgress {
   error?: string;
 }
 
+// ─── Hardening SSRF 2026-12-21: revalidación en cada redirect ───
+// fetch(redirect:"follow") solo valida la URL inicial: un servidor público
+// atacante puede redirigir a http://169.254.169.254/ o 127.0.0.1:<puerto>
+// y el guard no revalidaría el destino. fetchGuarded sigue los redirects
+// manualmente y revalida cada hop con assertPublicHttpUrl.
+const MAX_REDIRECTS = 5;
+
+async function fetchGuarded(rawUrl: string, init: RequestInit, label: string): Promise<Response> {
+  let currentUrl = rawUrl;
+  const baseHeaders = new Headers(init.headers as HeadersInit | undefined);
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const parsed = await assertPublicHttpUrl(currentUrl, label);
+    // Copia por hop: el token de Hugging Face no debe viajar a hosts que no
+    // son HF (un redirect hacia un tercero no debe recibir credenciales), y
+    // cada llamada debe conservar los headers que le corresponden.
+    const hopHeaders = new Headers(baseHeaders);
+    if (!isHuggingFaceHost(parsed.hostname)) hopHeaders.delete("Authorization");
+    const res = await fetch(parsed, { ...init, headers: hopHeaders, redirect: "manual" });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) return res; // 3xx sin Location: devolver tal cual
+      try {
+        await res.arrayBuffer(); // liberar el socket antes de seguir
+      } catch {}
+      currentUrl = new URL(location, parsed).toString();
+      continue;
+    }
+    return res;
+  }
+  throw new Error(`${label}: demasiados redirects (>${MAX_REDIRECTS}).`);
+}
+
 export function getModelsDir(): string {
   const dir = process.env.MODELS_DIR
     ? path.resolve(process.env.MODELS_DIR)
@@ -114,6 +146,26 @@ export function getModelsDir(): string {
     fs.mkdirSync(dir, { recursive: true });
   }
   return dir;
+}
+
+/**
+ * Hardening 2026-12-21: /api/engine/start aceptaba modelPath/loraPath
+ * arbitrarios del disco (solo validaba existencia). Por defecto solo se
+ * permiten archivos dentro del directorio de modelos (MODELS_DIR o ./models).
+ * Override explícito: AGLAIA_ALLOW_ANY_MODEL_PATH=1.
+ */
+export function assertModelPathInModelsDir(candidate: string, label = "modelPath"): string {
+  const resolved = path.resolve(candidate);
+  if (process.env.AGLAIA_ALLOW_ANY_MODEL_PATH === "1") return resolved;
+  const modelsDir = getModelsDir();
+  const rel = path.relative(modelsDir, resolved);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(
+      `${label} debe estar dentro del directorio de modelos (${modelsDir}). ` +
+      "Usa AGLAIA_ALLOW_ANY_MODEL_PATH=1 si realmente querés permitir rutas arbitrarias."
+    );
+  }
+  return resolved;
 }
 
 export async function computeFileSha256(filePath: string): Promise<string> {
@@ -139,7 +191,7 @@ export async function fetchManifest(manifestUrl?: string): Promise<ModelManifest
     headers["Authorization"] = `Bearer ${process.env.HF_TOKEN}`;
   }
 
-  const res = await fetch(url, { headers, redirect: "follow" });
+  const res = await fetchGuarded(url, { headers }, "Manifest");
   if (!res.ok) {
     throw new Error(`Failed to fetch manifest (${res.status}): ${res.statusText}`);
   }
@@ -211,7 +263,7 @@ export async function downloadWithResume(params: {
   let totalBytes: number | null = null;
   let supportsRange = false;
   try {
-    const headRes = await fetch(url, { method: "HEAD", headers: authHeaders, redirect: "follow" });
+    const headRes = await fetchGuarded(url, { method: "HEAD", headers: authHeaders }, "Descarga");
     const len = headRes.headers.get("content-length");
     if (len) totalBytes = Number(len);
     supportsRange = headRes.headers.get("accept-ranges") === "bytes";
@@ -231,13 +283,12 @@ export async function downloadWithResume(params: {
     // Chunked Range download with resume
     while (downloadedBytes < totalBytes) {
       const end = Math.min(downloadedBytes + chunkSizeBytes - 1, totalBytes - 1);
-      const res = await fetch(url, {
+      const res = await fetchGuarded(url, {
         headers: {
           ...authHeaders,
           Range: `bytes=${downloadedBytes}-${end}`,
         },
-        redirect: "follow",
-      });
+      }, "Descarga");
 
       if (!res.ok && res.status !== 206) {
         throw new Error(`Chunk download failed (${res.status}): ${res.statusText}`);
@@ -256,7 +307,7 @@ export async function downloadWithResume(params: {
     }
   } else {
     // Single-stream fallback
-    const res = await fetch(url, { headers: authHeaders, redirect: "follow" });
+    const res = await fetchGuarded(url, { headers: authHeaders }, "Descarga");
     if (!res.ok) {
       throw new Error(`Download failed (${res.status}): ${res.statusText}`);
     }

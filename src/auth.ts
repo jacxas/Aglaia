@@ -187,6 +187,9 @@ export function createLoginHandler(apiKey: string, store: AuthStore, creatorKey 
     res.cookie(SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: "strict",
+      // Hardening 2026-12-21: detrás de proxy TLS (con AGLAIA_TRUST_PROXY=1)
+      // la cookie solo viaja por HTTPS; en HTTP local sigue funcionando.
+      secure: req.secure,
       path: "/",
       maxAge: SESSION_TTL_MS,
     });

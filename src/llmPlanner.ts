@@ -139,10 +139,12 @@ async function planWithGemini(
   const systemPrompt = buildSystemPrompt(tools);
   const userPrompt = buildUserPrompt(goal, sessionId);
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  // Hardening 2026-12-21: la API key viaja por header (x-goog-api-key) en vez
+  // de query string `?key=…` para que no acabe en logs de proxies/APM.
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: [

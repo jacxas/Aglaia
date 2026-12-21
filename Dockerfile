@@ -24,6 +24,10 @@ RUN npm run build
 ENV PORT=3001
 ENV NODE_ENV=production
 EXPOSE 3001
+# Hardening 2026-12-21: en contenedor el bind debe ser 0.0.0.0 para que el
+# mapeo de puertos funcione (el default del server sin AGLAIA_API_KEY ahora
+# es 127.0.0.1, pensado para modo local privado fuera de contenedores).
+ENV AGLAIA_HOST=0.0.0.0
 
 # Variables por defecto para motor local (se sobreescriben con -e o .env en runtime)
 ENV LOCAL_ENGINE_PORT=8080

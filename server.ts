@@ -20,7 +20,7 @@ import {
   buildSystemPrompt,
 } from "./src/creator";
 import { registerCreatorRoutes } from "./src/creatorRoutes";
-import { fetchManifest, listCachedModels, downloadWithResume } from "./src/modelLoader";
+import { fetchManifest, listCachedModels, downloadWithResume, assertModelPathInModelsDir } from "./src/modelLoader";
 import { localEngine } from "./src/engineManager";
 import {
   getHealStatus,
@@ -128,7 +128,48 @@ const REAL_DESKTOP_TOOLS = new Set([
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
 
+// --- Hardening 2026-12-21 (auditoría) ---
+// No anunciar el framework.
+app.disable("x-powered-by");
+// Detrás de proxy inverso (nginx/traefik/cloudflare): req.ip real y req.secure
+// vía X-Forwarded-*. Opt-in con AGLAIA_TRUST_PROXY=1 para no permitir spoofing
+// de X-Forwarded-For en despliegues sin proxy (que invalidaría el rate limit).
+if (process.env.AGLAIA_TRUST_PROXY === "1") {
+  app.set("trust proxy", 1);
+}
+
 app.use(express.json());
+
+// --- Rate limiting simple de ventana fija para endpoints costosos ---
+// /api/chat dispara hasta 5 iteraciones de Gemini + Google Search por llamada:
+// sin límite, cualquier cliente autenticado (o cualquiera en modo abierto)
+// puede quemar la cuota del LLM (DoS de coste). Auditoría 2026-12-21.
+type RateRecord = { count: number; resetAt: number };
+function createRateLimiter(max: number, windowMs: number) {
+  const hits = new Map<string, RateRecord>();
+  return (req: express.Request, res: express.Response, next: express.NextFunction): void => {
+    const ip = req.ip || "unknown";
+    const now = Date.now();
+    if (hits.size > 10_000) {
+      for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k);
+    }
+    const rec = hits.get(ip);
+    if (rec && rec.resetAt > now && rec.count >= max) {
+      const waitSec = Math.ceil((rec.resetAt - now) / 1000);
+      res.status(429).json({ error: `Demasiadas solicitudes. Reintentá en ${waitSec}s.` });
+      return;
+    }
+    const updated = rec && rec.resetAt > now ? rec : { count: 0, resetAt: now + windowMs };
+    updated.count += 1;
+    hits.set(ip, updated);
+    next();
+  };
+}
+const chatRateLimit = createRateLimiter(30, 60_000);
+const speakRateLimit = createRateLimiter(30, 60_000);
+const toolsRateLimit = createRateLimiter(60, 60_000);
+const webhookRateLimit = createRateLimiter(30, 60_000);
+const missionRateLimit = createRateLimiter(20, 60_000);
 
 // --- AUTH (bloqueador P0 de la auditoría): /api/** protegido si AGLAIA_API_KEY está definida ---
 const AGLAIA_API_KEY = process.env.AGLAIA_API_KEY?.trim() || "";
@@ -470,7 +511,22 @@ app.get("/api/logs", async (req, res) => {
 // Add custom log entry
 app.post("/api/logs", async (req, res) => {
   try {
-    const { type, message, meta, createdAtMs } = req.body;
+    // Hardening 2026-12-21: /api/logs alimentaba los scans LLM de los healers
+    // con contenido arbitrario (envenenamiento de logs) sin límites de tamaño.
+    const rawType = req.body?.type;
+    const rawMessage = req.body?.message;
+    const type = typeof rawType === "string" ? rawType.slice(0, 120) : "";
+    const message = typeof rawMessage === "string" ? rawMessage.slice(0, 8000) : "";
+    let meta = req.body?.meta;
+    if (meta != null) {
+      try {
+        if (JSON.stringify(meta).length > 8000) meta = { truncated: true };
+      } catch {
+        meta = null;
+      }
+    }
+    const createdAtMs =
+      typeof req.body?.createdAtMs === "number" ? req.body.createdAtMs : undefined;
     if (!type || !message) {
       return res.status(400).json({ error: "Type and message are required." });
     }
@@ -702,7 +758,7 @@ async function executeWebTool(toolName: string, args: Record<string, unknown>): 
   throw new Error(`Unsupported tool '${toolName}'.`);
 }
 
-app.post("/api/tools/execute", async (req, res) => {
+app.post("/api/tools/execute", toolsRateLimit, async (req, res) => {
   const { toolName, args = {}, priority = "normal", workflowName = "Task Queue", chatId } = req.body || {};
   if (!toolName || typeof toolName !== "string") {
     return res.status(400).json({ error: "toolName is required." });
@@ -1019,7 +1075,7 @@ app.post("/api/kernel/mission/compile", (req, res) => {
 // --- Mission Runner (port): EJECUTA una misión compilada paso a paso.
 // Cada paso pasa por el kernel guard (Policy → Trust/Permission → Redaction)
 // y deja bloque MISSION_* en el Audit Ledger. Parada: veto → halted, fallo → failed.
-app.post("/api/kernel/mission/execute", async (req, res) => {
+app.post("/api/kernel/mission/execute", missionRateLimit, async (req, res) => {
   const goal = typeof req.body?.goal === "string" ? req.body.goal.trim() : "";
   const paramsByTool = (req.body?.params && typeof req.body.params === "object") ? req.body.params : {};
   if (!goal) {
@@ -1094,7 +1150,11 @@ app.post("/api/engine/start", async (req, res) => {
     return res.status(400).json({ error: "'modelPath' is required." });
   }
   try {
-    const baseUrl = await localEngine.start(modelPath, loraPath);
+    // Hardening 2026-12-21: solo archivos dentro del directorio de modelos
+    // (antes se aceptaba cualquier ruta del disco con fs.existsSync).
+    const safeModelPath = assertModelPathInModelsDir(String(modelPath));
+    const safeLoraPath = loraPath ? assertModelPathInModelsDir(String(loraPath), "loraPath") : undefined;
+    const baseUrl = await localEngine.start(safeModelPath, safeLoraPath);
     process.env.LLM_PROVIDER = "openai-compatible";
     process.env.LLM_BASE_URL = baseUrl;
     res.json({ ok: true, baseUrl, status: localEngine.getStatus() });
@@ -1403,7 +1463,7 @@ app.get("/api/business-heal/backups", (_req, res) => {
 });
 
 // LLM Chat endpoint with persistent SQLite memory, Google Search Grounding & Tool-Calling Loop
-app.post("/api/chat", async (req, res) => {
+app.post("/api/chat", chatRateLimit, async (req, res) => {
   const { message, history, enableGoogleSearch = true } = req.body;
   if (!message) {
     return res.status(400).json({ error: "Message is required." });
@@ -1759,7 +1819,7 @@ app.post("/api/chat", async (req, res) => {
 });
 
 // Text-to-Speech Endpoint using gemini-3.1-flash-tts-preview
-app.post("/api/speak", async (req, res) => {
+app.post("/api/speak", speakRateLimit, async (req, res) => {
   const { text, voice = "Kore" } = req.body;
   if (!text) {
     return res.status(400).json({ error: "Text is required to generate speech." });
@@ -1792,7 +1852,7 @@ app.post("/api/speak", async (req, res) => {
 });
 
 // Simulate simulated message on another platform
-app.post("/api/simulate-webhook", async (req, res) => {
+app.post("/api/simulate-webhook", webhookRateLimit, async (req, res) => {
   const { text, platform, sender } = req.body;
   if (!text || !platform) {
     return res.status(400).json({ error: "Text and platform are required." });
@@ -1838,13 +1898,17 @@ async function bootstrap() {
     });
   }
 
-  // AGLAIA_HOST permite sobreescribir el bind (default 0.0.0.0 para contenedores/cloud).
-  // Aviso explícito si se expone públicamente sin auth (hardening 2026-12-20).
-  const HOST = process.env.AGLAIA_HOST?.trim() || "0.0.0.0";
+  // --- Hardening 2026-12-21: bind por defecto según modo ---
+  // Con AGLAIA_API_KEY: 0.0.0.0 (contenedores/cloud, la API está protegida).
+  // Sin AGLAIA_API_KEY: 127.0.0.1 — el modo abierto solo tiene sentido en local;
+  // antes quedaba expuesto a toda la red. AGLAIA_HOST siempre gana.
+  // (El Dockerfile define AGLAIA_HOST=0.0.0.0 para preservar el bind del contenedor.)
+  const HOST =
+    process.env.AGLAIA_HOST?.trim() || (AGLAIA_API_KEY ? "0.0.0.0" : "127.0.0.1");
   if (HOST === "0.0.0.0" && !AGLAIA_API_KEY) {
     console.log(
       "⚠️  Bind 0.0.0.0 SIN AGLAIA_API_KEY: cualquier host de la red puede llamar /api/**. " +
-      "Define AGLAIA_API_KEY o usa AGLAIA_HOST=127.0.0.1 para modo local privado."
+      "Define AGLAIA_API_KEY o quitá AGLAIA_HOST=0.0.0.0 para volver al bind local privado (127.0.0.1)."
     );
   }
 

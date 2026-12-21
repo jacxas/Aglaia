@@ -150,7 +150,7 @@ export async function scanBusinessErrors(): Promise<BusinessErrorPattern[]> {
       // Normalizar el mensaje para agrupar patrones similares
       const normalizedMsg = errorMsg
         .replace(/[0-9]+/g, "N")
-        .replace(/[/\\][a-zA-Z0-9_.-]+/g, "/PATH")
+        .replace(/[\\][/\\][a-zA-Z0-9_.-]+/g, "/PATH")
         .replace(/[a-f0-9]{8,}/g, "HASH")
         .replace(/`.+`/g, "VALUE")
         .trim();
@@ -534,6 +534,18 @@ export async function applyBusinessProposal(
 
   if (chatId && proposal.status === "pending") {
     const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+    const autoApprove = process.env.AGLAIA_HEALERS_AUTOAPPROVE === "1";
+    if (!token && !autoApprove) {
+      // Hardening 2026-12-21 (fail-closed): sin token de Telegram la
+      // confirmación se saltaba y la propuesta del LLM se aplicaba con un
+      // chatId cualquiera del body. Exige confirmación real u opt-in explícito.
+      return {
+        ok: false,
+        message:
+          "Confirmación imposible: TELEGRAM_BOT_TOKEN no está configurado y AGLAIA_HEALERS_AUTOAPPROVE no está activo. " +
+          "La propuesta NO se aplica (fail-closed). Configura Telegram o define AGLAIA_HEALERS_AUTOAPPROVE=1.",
+      };
+    }
     if (token) {
       const approved = await sendTelegramConfirmation(
         token,
@@ -553,8 +565,10 @@ export async function applyBusinessProposal(
   ensureDirs();
   const backupName = `${path.basename(proposal.targetFile)}.biz-${Date.now()}.bak`;
   const backupPath = path.join(BACKUPS_DIR, backupName);
-  fs.writeFileSync(backupPath, proposal.proposedCode); // Nota: guardamos el original en backup, no el proposed
-  // Corregir: backup debe ser el original, no el proposed
+  // Hardening 2026-12-21: el backup debe contener el ORIGINAL. Antes se
+  // escribía proposedCode primero y solo después se sobreescribía con el
+  // original: si la lectura fallaba, el backup quedaba envenenado con el
+  // código propuesto (rollback imposible).
   const originalContent = fs.readFileSync(path.join(process.cwd(), proposal.targetFile), "utf8");
   fs.writeFileSync(backupPath, originalContent);
   proposal.backupPath = backupPath;
@@ -639,8 +653,10 @@ export async function rollbackBusinessProposal(
   }
 
   try {
-    fs.writeFileSync(path.join(process.cwd(), proposal.targetFile), proposal.proposedCode);
-    // Restaurar el original desde backup
+    // Hardening 2026-12-21: durante un rollback NUNCA se escribe proposedCode
+    // en el objetivo (antes, si la lectura del backup fallaba, el archivo
+    // quedaba parcheado con el código propuesto). Primero leer el backup y
+    // restaurar de una sola vez.
     const originalContent = fs.readFileSync(proposal.backupPath, "utf8");
     fs.writeFileSync(path.join(process.cwd(), proposal.targetFile), originalContent);
 

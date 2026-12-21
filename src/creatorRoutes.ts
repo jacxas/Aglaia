@@ -39,6 +39,41 @@ export function getCovenantEngine(): PermissionEngine {
 const RISK_LEVELS = ["low", "medium", "high", "critical"] as const;
 const POLICY_ACTIONS = ["allow", "confirm", "block"] as const;
 
+// ---------------------------------------------------------------------------
+// Hardening 2026-12-21: rate limit de POST /api/creator/present.
+// Antes no tenía límite: permitía fuerza bruta de AGLAIA_CREATOR_KEY desde la
+// API pública (el rate limit de /api/auth/login no cubría esta ruta).
+// ---------------------------------------------------------------------------
+export const MAX_PRESENT_ATTEMPTS = 10;
+export const PRESENT_WINDOW_MS = 60_000;
+
+const presentAttempts = new Map<string, { count: number; resetAt: number }>();
+
+export function checkPresentRateLimit(
+  ip: string,
+  now: number = Date.now()
+): { allowed: boolean; retryAfterSec: number } {
+  if (presentAttempts.size > 10_000) {
+    for (const [k, v] of presentAttempts) if (v.resetAt <= now) presentAttempts.delete(k);
+  }
+  const rec = presentAttempts.get(ip);
+  if (rec && rec.resetAt > now && rec.count >= MAX_PRESENT_ATTEMPTS) {
+    return { allowed: false, retryAfterSec: Math.ceil((rec.resetAt - now) / 1000) };
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+export function recordPresentFailure(ip: string, now: number = Date.now()): void {
+  const rec = presentAttempts.get(ip);
+  const next = rec && rec.resetAt > now ? rec : { count: 0, resetAt: now + PRESENT_WINDOW_MS };
+  next.count += 1;
+  presentAttempts.set(ip, next);
+}
+
+export function clearPresentFailures(ip: string): void {
+  presentAttempts.delete(ip);
+}
+
 /** Valida y sanitiza un override de política antes de aplicarlo al engine. */
 export function sanitizePolicyOverride(body: any): Record<string, any> {
   const out: Record<string, any> = {};
@@ -91,18 +126,30 @@ export function registerCreatorRoutes(
   // independiente de la sesión de login). 403 con mensaje noble si falla.
   // ------------------------------------------------------------------
   app.post("/api/creator/present", (req: Request, res: Response): void => {
+    // Hardening 2026-12-21: rate limit de fuerza bruta (10/min por IP).
+    const ip = req.ip || "unknown";
+    const rl = checkPresentRateLimit(ip);
+    if (!rl.allowed) {
+      res.status(429).json({
+        error: `Demasiados intentos de sello. Reintentá en ${rl.retryAfterSec}s.`,
+      });
+      return;
+    }
     const candidate = typeof req.body?.key === "string" ? req.body.key : "";
     const token = presentCreatorKey(config, candidate);
     if (!token) {
+      recordPresentFailure(ip);
       res.status(403).json({
         error:
           "El sello no coincide. Ninguna distinción sin la clave del Creador (AGLAIA_CREATOR_KEY).",
       });
       return;
     }
+    clearPresentFailures(ip);
     res.cookie(CREATOR_COOKIE, token, {
       httpOnly: true,
       sameSite: "strict",
+      secure: req.secure,
       path: "/",
       maxAge: CREATOR_TOKEN_TTL_MS,
     });

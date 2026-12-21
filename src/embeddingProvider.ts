@@ -93,10 +93,12 @@ class GeminiEmbeddingProvider implements EmbeddingProvider {
     // reject inputs longer than ~2K tokens.
     const truncated = trimmed.length > 8000 ? trimmed.slice(0, 8000) : trimmed;
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:embedContent?key=${this.apiKey}`;
+    // Hardening 2026-12-21: API key por header (x-goog-api-key) en vez de
+    // query string `?key=…` para no filtrarla en logs de proxies/APM.
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:embedContent`;
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.apiKey },
       body: JSON.stringify({
         content: { parts: [{ text: truncated }] },
         taskType: 'RETRIEVAL_DOCUMENT',
