@@ -133,6 +133,9 @@ function writeSettings(partial: Record<string, string>): void {
     fs.writeFileSync(settingsFile(), JSON.stringify(blob, null, 2), 'utf8');
     console.warn('[aglaia] safeStorage no disponible: secretos guardados SIN cifrar en', settingsFile());
   }
+  // Hardening (auditoría 2026-12-21): la bóveda es solo del usuario — el
+  // fallback plano sin keyring jamás debe quedar legible para el grupo/otros.
+  fs.chmodSync(settingsFile(), 0o600);
 }
 
 function applySettingsToEnv(settings: Record<string, string>): void {
