@@ -1,0 +1,75 @@
+# Aglaia — empaquetado comercial con electron-builder.
+# Genera instaladores nativos: NSIS (.exe) en Windows, DMG en macOS y AppImage
+# en Linux. El binario llama-server va como extraResources (FUERA del asar:
+# Windows no puede ejecutar binarios dentro de un .asar) y los assets del
+# frontend se desempaquetan para que express.static streamee del filesystem.
+appId: com.jacxas.aglaia
+productName: Aglaia
+copyright: Copyright © 2026 JACXAS
+
+directories:
+  output: release
+  buildResources: build
+
+# Código incluido en el instalador. El servidor va autocontenido
+# (dist/electron-server.cjs: express/@google/genai/dotenv inlinados por
+# esbuild), así que node_modules se excluye por completo — el instalador no
+# arrastra ni react ni vite ni express en disco.
+files:
+  - dist/**
+  - electron/dist/**
+  - package.json
+  - "!node_modules"
+
+# Assets reales en filesystem (express.static + sendFile del bundle server):
+asar: true
+asarUnpack:
+  - dist/**
+
+# Binarios nativos externos (llama-server). Crear bin/ y colocar ahí el
+# binario correspondiente a la plataforma objetivo antes de "npm run
+# electron:dist" (ver bin/README.md). Un .gguf NUNCA va dentro del
+# instalador: se descarga a userData/models en el primer arranque.
+extraResources:
+  - from: bin/
+    to: bin/
+    filter:
+      - "**/*"
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  artifactName: Aglaia-Setup-${version}.${ext}
+  deleteAppDataOnUninstall: false
+
+mac:
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  category: public.app-category.productivity
+  # Para distribución comercial sin warning de Gatekeeper hace falta firmar:
+  # definir CSC_LINK / CSC_KEY_PASSWORD (Apple Developer ID) en el entorno.
+  identity: null
+
+linux:
+  target:
+    - AppImage
+  category: Utility
+  maintainer: JACXAS
+
+# Distribución por GitHub Releases: cada tag entrega el instalador nativo
+# (latest.yml incluido). Cuando se wiree electron-updater (v2, ver
+# docs/ELECTRON-DESKTOP.md §6), la app se autorizará contra estos metadatos.
+publish:
+  provider: github
+  owner: jacxas
+  repo: Aglaia

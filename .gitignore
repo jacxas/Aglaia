@@ -15,3 +15,7 @@ aglaia_data.json
 # Runtime SQLite artifacts (WAL/SHM) — nunca versionar
 aglaia_data.db-shm
 aglaia_data.db-wal
+
+# Electron (app de escritorio)
+electron/dist/
+release/

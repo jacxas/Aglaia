@@ -52,6 +52,23 @@ docker compose up -d
 # → http://localhost:3001
 ```
 
+App de escritorio (Electron, instalador comercial):
+
+```bash
+# 1. Colocar el binario de llama-server de la plataforma en ./bin/
+# 2. Compilar cliente + servidor + proceso Electron
+npm run electron:build
+# 3. Probar la app de escritorio en local
+npm run electron:start
+# 4. Generar instaladores (.exe NSIS / .dmg / .AppImage) → release/
+npm run electron:dist
+```
+
+Datos, modelos y secretos viven en `userData` del SO y las API keys se cifran
+con `safeStorage` (DPAPI/Keychain/libsecret). Guía completa:
+[docs/ELECTRON-DESKTOP.md](docs/ELECTRON-DESKTOP.md). Configuración de `.env`
+y Telegram: [docs/SETUP.md](docs/SETUP.md).
+
 ## Qué incluye
 
 - **Persona Aglaia**: tono cortesano, sin emojis, respuestas breves y definitivas (definida en `server.ts`, fácil de cambiar).
