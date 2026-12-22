@@ -32,6 +32,18 @@ export default function App() {
   // lista para instalarse al cerrar la app. En navegador/dev queda en null (no-op).
   const [updateReadyVersion, setUpdateReadyVersion] = useState<string | null>(null);
 
+  // Versión REAL del servidor (package.json vía /api/dashboard) — el título
+  // deja de mostrar un "v1.0.0" quemado a mano que no refleja la app instalada.
+  const [appVersion, setAppVersion] = useState<string>('');
+  useEffect(() => {
+    fetch('/api/dashboard')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { version?: string } | null) => {
+        if (d?.version) setAppVersion(String(d.version));
+      })
+      .catch(() => { /* sin servidor: el título queda sin versión, nunca falsa */ });
+  }, []);
+
   // SQLite Persistent Memory & Tooling States
   const [scratchpads, setScratchpads] = useState<{ title: string; content: string; updated_at: string }[]>([]);
   const [agentLogs, setAgentLogs] = useState<AgentLog[]>([]);
@@ -659,7 +671,7 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
           </div>
           <div>
             <h1 className={`text-2xl md:text-3xl font-display font-bold tracking-tight leading-none uppercase ${theme === 'light' ? 'text-zinc-900' : 'text-white'}`}>
-              Santuario {BRAND.name} <span className="text-yellow-600">v1.0.0</span>
+              Santuario {BRAND.name} {appVersion && <span className="text-yellow-600">v{appVersion}</span>}
             </h1>
             <p className={`text-[10px] font-mono uppercase tracking-widest mt-1.5 ${theme === 'light' ? 'text-zinc-500' : 'text-yellow-650/70'}`}>Hermético • Soberano • Exclusivo</p>
           </div>
