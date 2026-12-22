@@ -22,8 +22,9 @@ terminal, sin `npm start`, sin conflictos de puertos.
 Decisiones clave:
 
 - **Node 22 embebido**: Electron ≥ 35 embarca Node 22.14+, requisito de
-  `node:sqlite` (`src/db.ts`). El `electron:start` fija `electron@45.8.2` vía
-  `npx`.
+  `node:sqlite` (`src/db.ts`). `electron:start` y `electron-builder.yml` fijan
+  Electron `45.8.2`; el empaquetado no depende de tener Electron instalado en
+  `node_modules`.
 - **cwd = userData**: `electron/main.ts` hace `process.chdir(userData)` antes
   de importar el bundle, así todas las rutas `cwd`-relativas del servidor
   (espejo JSON, estado de healers, `./bin` por defecto) caen en el perfil de
@@ -99,7 +100,7 @@ el instalador en esa plataforma o con matrices CI (`windows-latest`,
 ## 5. Distribución comercial
 
 - **Instalador de Windows**: al publicar un GitHub Release con una etiqueta
-  `v*` (por ejemplo, `v0.1.0`, que debe coincidir con `package.json`), la
+  `v*` (por ejemplo, `v0.1.1`, que debe coincidir con `package.json`), la
   workflow `Windows Installer` compila en `windows-latest` y adjunta
   `Aglaia-Setup-<versión>.exe` al mismo Release. El `.exe` no se genera con
   `npm run dev`; se descarga desde la sección **Releases** del repositorio.

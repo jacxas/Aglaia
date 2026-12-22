@@ -5,6 +5,7 @@
 # frontend se desempaquetan para que express.static streamee del filesystem.
 appId: com.jacxas.aglaia
 productName: Aglaia
+electronVersion: 45.8.2
 copyright: Copyright © 2026 JACXAS
 
 directories:
