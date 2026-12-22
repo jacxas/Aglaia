@@ -27,6 +27,7 @@ import { registerKernelRoutes } from "./src/server/routes/kernel";
 import { registerIntegrationsRoutes } from "./src/server/routes/integrations";
 import { registerHealersRoutes } from "./src/server/routes/healers";
 import { registerChatRoutes } from "./src/server/routes/chat";
+import { registerDashboardRoutes } from "./src/server/routes/dashboard";
 import { getLlmStatus, callOpenAICompatibleChat, OpenAIMessage, OpenAIToolDeclaration } from "./src/llmProvider";
 import { startTelegramBridge, getTelegramStatus, sendTelegramConfirmation } from "./src/telegramBridge";
 
@@ -323,6 +324,7 @@ registerKernelRoutes(app, {
 });
 registerIntegrationsRoutes(app, { speakRateLimit, getAI });
 registerHealersRoutes(app, { enabled: HEALERS_ENABLED });
+registerDashboardRoutes(app, { toolsRateLimit, healersEnabled: HEALERS_ENABLED });
 registerChatRoutes(app, {
   chatRateLimit,
   getAI,

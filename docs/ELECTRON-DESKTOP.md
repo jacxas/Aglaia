@@ -104,9 +104,15 @@ el instalador en esa plataforma o con matrices CI (`windows-latest`,
   workflow `Windows Installer` compila en `windows-latest` y adjunta
   `Aglaia-Setup-<versión>.exe` al mismo Release. El `.exe` no se genera con
   `npm run dev`; se descarga desde la sección **Releases** del repositorio.
-- **Actualizaciones automáticas**: wirear `electron-updater` para el
-  auto-parcheo silencioso es el paso **v2** (requiere incluir el paquete en el
-  runtime empaquetado o bundlearlo en `main.cjs`).
+- **Actualizaciones automáticas (CABLEADAS)**: `electron-updater` va embebido
+  en el bundle (`esbuild` lo inlinea en `electron/dist/main.cjs`; solo
+  `electron` queda externo). En app empaquetada: descarga silenciosa desde los
+  GitHub Releases (feed `app-update.yml` que genera el empaquetado) e
+  instalación al cerrar la app (`autoInstallOnAppQuit`). El renderer recibe
+  `aglaia://update-downloaded` vía `window.aglaiaDesktop.onUpdateDownloaded()`.
+  En desarrollo no hace nada (`app.isPackaged` false). Para auto-instalación
+  inmediata con prompt UI, escuchar ese evento desde el renderer en un PR
+  futuro.
 - **Firma de código**: sin firma, Windows muestra SmartScreen y macOS
   Gatekeeper. Para volumen comercial definí `CSC_LINK`/`CSC_KEY_PASSWORD`
   (Apple Developer ID) y un certificado de firma de Windows; `mac.identity: null`

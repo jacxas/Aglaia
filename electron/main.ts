@@ -278,11 +278,49 @@ function registerIpc(paths: { userData: string; modelsDir: string; workspaceDir:
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Actualizaciones automáticas — v2 (roadmap): wirear electron-updater contra
-// GitHub Releases requiere electron-updater en el runtime empaquetado; hoy el
-// bundle electron-server no incluye node_modules. Mientras tanto: cada
-// release de GitHub entrega el instalador (config publish en
-// electron-builder.yml ya está lista).
+// Actualizaciones automáticas (v2 — CABLEADO): electron-updater va embebido en
+// el bundle (esbuild lo inlinea; solo 'electron' queda externo) y consulta los
+// GitHub Releases (config publish de electron-builder.yml → app-update.yml que
+// genera el empaquetado). Solo activo en app EMPAQUETADA: en dev no hay nada
+// que actualizar y una corrida local no debe golpear la API de releases.
+// Comportamiento: descarga silenciosa + instalación al cerrar la app; el
+// renderer recibe 'aglaia://update-downloaded' vía preload (onUpdateDownloaded).
+// ─────────────────────────────────────────────────────────────────────────────
+function setupAutoUpdater(): void {
+  if (!app.isPackaged) return;
+  // Tipado local mínimo: lint:electron funciona sin instalar los tipos de
+  // electron (ver docs/ELECTRON-DESKTOP.md). Si un dev instala electron para
+  // tipos completos, los reales tienen precedencia.
+  let updater: {
+    autoDownload: boolean;
+    autoInstallOnAppQuit: boolean;
+    on(ev: string, cb: (info: { version?: string; message?: string }) => void): unknown;
+    checkForUpdates(): Promise<unknown>;
+  };
+  try {
+    updater = require('electron-updater').autoUpdater;
+  } catch (err: any) {
+    console.warn('[aglaia] electron-updater no pudo cargarse del bundle:', err?.message);
+    return;
+  }
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;
+  updater.on('update-downloaded', (info) => {
+    console.log('[aglaia] actualización descargada:', info?.version ?? '?', '— se instalará al cerrar.');
+    mainWindow?.webContents.send('aglaia://update-downloaded', { version: info?.version });
+  });
+  updater.on('error', (err) => {
+    console.warn('[aglaia] updater:', err?.message || err);
+  });
+  const check = () => {
+    updater
+      .checkForUpdates()
+      .catch((err) => console.warn('[aglaia] checkForUpdates:', err?.message || err));
+  };
+  check();
+  setInterval(check, 6 * 60 * 60 * 1000); // cada 6h
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -311,6 +349,7 @@ if (!gotLock) {
       registerIpc(paths);
 
       await createWindow();
+      setupAutoUpdater();
 
       app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) void createWindow();

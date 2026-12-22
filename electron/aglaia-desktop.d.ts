@@ -42,6 +42,7 @@ declare global {
       isEncryptionAvailable(): Promise<boolean>;
       getSettingsConfigured(): Promise<AglaiaSettingsConfigured>;
       saveSettings(partial: Record<string, string>): Promise<boolean>;
+      onUpdateDownloaded(cb: (info: { version?: string }) => void): void;
     };
   }
 }
