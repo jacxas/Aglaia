@@ -28,6 +28,10 @@ export default function App() {
   const [orbeMaterial, setOrbeMaterial] = useState<OrbeMaterial>('gold_liquid');
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'sanctuary' | 'timeline' | 'analytics' | 'engine'>('sanctuary');
 
+  // Auto-update (electron empaquetado): versión ya descargada por electron-updater,
+  // lista para instalarse al cerrar la app. En navegador/dev queda en null (no-op).
+  const [updateReadyVersion, setUpdateReadyVersion] = useState<string | null>(null);
+
   // SQLite Persistent Memory & Tooling States
   const [scratchpads, setScratchpads] = useState<{ title: string; content: string; updated_at: string }[]>([]);
   const [agentLogs, setAgentLogs] = useState<AgentLog[]>([]);
@@ -116,6 +120,20 @@ export default function App() {
     else if (isSpeaking) setOrbeMood('cheeky');
     else setOrbeMood('happy');
   }, [isThinking, isSpeaking]);
+
+  // Auto-update: suscripción al aviso del proceso main (electron-updater terminó
+  // de descargar). El puente solo existe en la app de escritorio; en navegador
+  // y en dev no hay nada que actualizar → no-op honesto.
+  useEffect(() => {
+    const bridge = (
+      window as unknown as {
+        aglaiaDesktop?: { onUpdateDownloaded?: (cb: (info: { version?: string }) => void) => void };
+      }
+    ).aglaiaDesktop;
+    if (!bridge?.onUpdateDownloaded) return;
+    bridge.onUpdateDownloaded((info) => setUpdateReadyVersion(info?.version ?? ''));
+  }, []);
+
 
   // ─── Fase 2: métricas REALES del servidor (adiós sliders de VRAM/NPU) ───
   const [serverMetrics, setServerMetrics] = useState<Record<string, unknown>>({});
@@ -625,6 +643,13 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
       
       {/* Decorative Top Marine Wave Accent */}
       <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-yellow-700 via-yellow-500 to-amber-500 shadow-lg shadow-yellow-500/5" />
+
+      {/* Auto-update: aviso de actualización descargada (solo escritorio empaquetado) */}
+      {updateReadyVersion !== null && (
+        <div className="sticky top-0 z-40 px-4 py-2.5 text-center text-sm font-medium text-white bg-emerald-600/90 backdrop-blur-sm shadow-lg shadow-emerald-900/20">
+          ⬇️ Actualización {updateReadyVersion ? `v${updateReadyVersion} ` : ''}descargada — se instalará automáticamente al cerrar la app.
+        </div>
+      )}
 
       {/* Hero Header Section - Updated to match Geometric Balance Theme */}
       <header className={`pt-10 pb-6 px-4 max-w-7xl mx-auto border-b relative flex flex-col lg:flex-row items-center justify-between gap-6 transition-colors duration-350 ${theme === 'light' ? 'border-zinc-300' : 'border-yellow-900/30'}`}>
