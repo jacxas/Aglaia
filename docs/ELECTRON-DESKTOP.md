@@ -98,10 +98,14 @@ el instalador en esa plataforma o con matrices CI (`windows-latest`,
 
 ## 5. Distribución comercial
 
-- **Actualizaciones**: `electron-builder.yml` declara `publish: github` — cada
-  tag/release publica el instalador + `latest.yml`. Wirear `electron-updater`
-  para el auto-parcheo silencioso es el paso **v2** (requiere incluir el
-  paquete en el runtime empaquetado o bundlearlo en `main.cjs`).
+- **Instalador de Windows**: al publicar un GitHub Release con una etiqueta
+  `v*` (por ejemplo, `v0.1.0`, que debe coincidir con `package.json`), la
+  workflow `Windows Installer` compila en `windows-latest` y adjunta
+  `Aglaia-Setup-<versión>.exe` al mismo Release. El `.exe` no se genera con
+  `npm run dev`; se descarga desde la sección **Releases** del repositorio.
+- **Actualizaciones automáticas**: wirear `electron-updater` para el
+  auto-parcheo silencioso es el paso **v2** (requiere incluir el paquete en el
+  runtime empaquetado o bundlearlo en `main.cjs`).
 - **Firma de código**: sin firma, Windows muestra SmartScreen y macOS
   Gatekeeper. Para volumen comercial definí `CSC_LINK`/`CSC_KEY_PASSWORD`
   (Apple Developer ID) y un certificado de firma de Windows; `mac.identity: null`
