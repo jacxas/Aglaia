@@ -10,7 +10,7 @@ interface TerminalSetupProps {
 
 export default function TerminalSetup({ onCopyAllCode, selectedPlatform, theme = 'dark' }: TerminalSetupProps) {
   const [history, setHistory] = useState<TerminalLine[]>([
-    { text: 'Oráculo de Aglaia v1.0.0 - Santuario Digital de Escasez y Esplendor...', type: 'system' },
+    { text: 'Oráculo de Aglaia - Santuario Digital de Escasez y Esplendor...', type: 'system' },
     { text: 'Escriba "help" o seleccione un enlace digital para configurar el oráculo en su propio entorno.', type: 'output' },
   ]);
   const [inputVal, setInputVal] = useState('');
