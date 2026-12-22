@@ -10,6 +10,11 @@ on:
         required: true
         type: string
 
+# Un solo build por release/tag: un re-dispatch no pisa una subida en curso.
+concurrency:
+  group: windows-installer-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -36,6 +41,17 @@ jobs:
 
       - name: Build Aglaia
         run: npm run electron:build
+
+      # Auditoría 2026-12-22: sin este guard, un release etiquetado v0.1.2 pero
+      # con package.json en 0.1.1 adjuntaría "Aglaia-Setup-0.1.1.exe" al release
+      # v0.1.2 — rompe la comparación de electron-updater y confunde los assets.
+      - name: Verify release tag matches package.json version
+        run: |
+          $version = node -p "require('./package.json').version"
+          if ($env:RELEASE_TAG -ne "v$version") {
+            Write-Error "El tag '$env:RELEASE_TAG' no coincide con la versión de package.json ('$version'). Actualizá package.json a la versión del release y volvé a etiquetar."
+            exit 1
+          }
 
       - name: Build and upload Windows installer
         run: |
