@@ -7,6 +7,7 @@ import TerminalSetup from './components/TerminalSetup';
 import IntegrationCard from './components/IntegrationCard';
 import RealKernelPanel from './components/RealKernelPanel';
 import ServerMetricsCard from './components/ServerMetricsCard';
+import KernelDashboard from './components/KernelDashboard';
 import AgentAnalyticsDashboard from './components/AgentAnalyticsDashboard';
 import AgentLogTimeline from './components/AgentLogTimeline';
 import TaskQueuePanel from './components/TaskQueuePanel';
@@ -826,6 +827,11 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
           {/* KERNEL REAL DEL SERVIDOR — misiones planificadas con LLM y ejecutadas bajo el Covenant */}
           <section className="space-y-4">
             <RealKernelPanel theme={theme} onOrbMaterial={setOrbeMaterial} />
+          </section>
+
+          {/* Dashboard del Kernel — agregador de datos 100% reales */}
+          <section className="space-y-4">
+            <KernelDashboard theme={theme} />
           </section>
 
           {/* Section: Aglaia Agent Reasoner, Scratchpads & Persistent SQLite Hub */}

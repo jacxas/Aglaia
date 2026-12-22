@@ -21,6 +21,12 @@ const api = {
    *  para variables ya leídas por el servidor en el arranque. */
   saveSettings: (partial: Record<string, string>) =>
     ipcRenderer.invoke('aglaia:settings-save', partial),
+
+  /** Notificación de actualización descargada (solo en app empaquetada;
+   *  se instala al cerrar la app salvo que el usuario la lance antes). */
+  onUpdateDownloaded: (cb: (info: { version?: string }) => void) => {
+    ipcRenderer.on('aglaia://update-downloaded', (_event: unknown, info: { version?: string }) => cb(info));
+  },
 };
 
 contextBridge.exposeInMainWorld('aglaiaDesktop', api);
