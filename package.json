@@ -1,7 +1,7 @@
 {
     "name": "aglaia",
     "private": true,
-    "version": "0.1.3",
+    "version": "0.1.4",
     "description": "Aglaia — asistente de IA de alta elegancia con motor de permisos por riesgo, herramientas reales y panel de observabilidad.",
     "author": "JACXAS",
     "license": "MIT",
