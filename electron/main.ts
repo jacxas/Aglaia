@@ -345,6 +345,11 @@ if (!gotLock) {
       applySettingsToEnv(readSettings()); // secretos → env ANTES de require(server)
       const paths = configureRuntimeEnv();
 
+      // Versión real del ejecutable para el servidor (dashboard/título de la
+      // UI): el cwd es userData en la app empaquetada, así que el servidor no
+      // puede leer package.json del cwd (bug "vdev" de la 0.1.4).
+      process.env.AGLAIA_APP_VERSION = app.getVersion();
+
       loadServerBundle(); // Express arranca y escucha en 127.0.0.1:serverPort
       registerIpc(paths);
 
