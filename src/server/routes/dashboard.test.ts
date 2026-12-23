@@ -9,6 +9,16 @@ registerWebTools([
 ]);
 
 describe("buildDashboardSnapshot (Fase 4 — dashboard 100% real)", () => {
+  it("prefiere AGLAIA_APP_VERSION (inyectada por electron) sobre package.json", async () => {
+    process.env.AGLAIA_APP_VERSION = "9.9.9-test";
+    try {
+      const snap = await buildDashboardSnapshot(false);
+      expect(snap.version).toBe("9.9.9-test");
+    } finally {
+      delete process.env.AGLAIA_APP_VERSION;
+    }
+  });
+
   it("expone la estructura completa con datos reales del kernel", async () => {
     await globalAuditLedger.append("MISSION_COMPLETED", {
       missionId: "m_test_dash_1",

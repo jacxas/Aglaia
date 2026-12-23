@@ -38,12 +38,28 @@ export interface DashboardDeps {
 const MISSION_FINAL = new Set(["MISSION_COMPLETED", "MISSION_HALTED", "MISSION_FAILED"]);
 
 function readAppVersion(): string {
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"), "utf-8"));
-    return typeof pkg?.version === "string" ? pkg.version : "dev";
-  } catch {
-    return "dev";
+  // 1) Inyectada por electron main (app.getVersion()) en la app empaquetada:
+  //    la más confiable — sale de los metadatos del ejecutable instalado.
+  const injected = process.env.AGLAIA_APP_VERSION;
+  if (injected) return injected;
+  // 2) package.json subiendo desde __dirname: funciona en dev (raíz del repo)
+  //    y en el empaquetado (app.asar/package.json). process.cwd() NO sirve:
+  //    el desktop hace chdir(userData) y ahí no hay package.json — bug v0.1.4:
+  //    el título mostraba "vdev" en la app instalada.
+  let dir = __dirname;
+  for (let depth = 0; depth < 6; depth++) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf-8")) as { version?: string };
+      if (typeof pkg.version === "string" && pkg.version) return pkg.version;
+    } catch {
+      // seguir subiendo
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
   }
+  // 3) Variable de entorno de npm (npm run dev) o, honestamente, "dev".
+  return process.env.npm_package_version || "dev";
 }
 
 /** Top herramientas por actividad real del Trust Engine (cero números inventados). */
