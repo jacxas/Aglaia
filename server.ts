@@ -12,6 +12,7 @@ import type { ToolManifest } from "./src/orbiter_kernel";
 import { GoogleGenAI } from "@google/genai";
 import { dbService } from "./src/db";
 import { createRateLimiter } from "./src/server/rateLimit";
+import { blockInternalBundles, securityHeaders } from "./src/server/httpHardening";
 import {
   getSystemInfo,
   getEleganceWisdom,
@@ -158,6 +159,14 @@ app.disable("x-powered-by");
 // de X-Forwarded-For en despliegues sin proxy (que invalidaría el rate limit).
 if (process.env.AGLAIA_TRUST_PROXY === "1") {
   app.set("trust proxy", 1);
+}
+
+// --- Hardening v2 (auditoría H3): cabeceras de seguridad para la consola ---
+// Solo producción (Dockerfile y electron/main.ts fijan NODE_ENV=production);
+// en desarrollo quedan fuera: vite necesita scripts inline y el websocket de
+// HMR. Política y cabeceras en src/server/httpHardening.ts.
+if (process.env.NODE_ENV === "production") {
+  app.use(securityHeaders);
 }
 
 app.use(express.json());
@@ -346,6 +355,9 @@ async function bootstrap() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
+    // --- Hardening v2 (auditoría H2): los bundles del servidor y sus
+    // sourcemaps no son recursos del cliente — 404 antes del static.
+    app.use(blockInternalBundles);
     app.use(express.static(distPath));
     app.get("*", (req, res) => {
       res.sendFile(path.join(distPath, "index.html"));

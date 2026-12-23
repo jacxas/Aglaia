@@ -42,9 +42,9 @@ integración con un `server.ts` **prístino** (0 líneas modificadas).
 | ID | Severidad | Estado | Detalle |
 | --- | --- | --- | --- |
 | H1 | Media | **Resuelto en esta auditoría** | La bóveda de secretos se escribía sin permiso explícito: en el fallback plano de Linux quedaba legible por grupo/otros. Fix: `fs.chmodSync(settingsFile(), 0o600)` tras cada escritura. |
-| H2 | Baja | Pre-existente, v2 | `express.static(distPath)` sirve `dist/` completo: los bundles `server.cjs`/`electron-server.cjs` y sus sourcemaps quedan descargables por HTTP en despliegues Docker/Electron. No filtra secretos (las claves llegan por env, no viven en el bundle), pero es superficie innecesaria. Recomendación: excluir `*.cjs`/`*.map` del static o mover los bundles fuera de `dist/`. |
-| H3 | Media | v2 | La consola servida no define cabeceras CSP. Para distribución comercial añadir Helmet/CSP restringido en `server.ts` (primera modificación justificada del bootstrap). |
-| H4 | Alta para SaaS | v2 (roadmap) | Sin rate limiting en `/api/**`: fuerza bruta contra `AGLAIA_API_KEY` y abuso de tokens. `express-rate-limit` sobre `/api/chat` y `/api/creator/present`. |
+| H2 | Baja | **Resuelto (hardening v2)** | `express.static(distPath)` servía `dist/` completo: los bundles `server.cjs`/`electron-server.cjs` y sus sourcemaps quedaban descargables por HTTP en despliegues Docker/Electron. No filtraba secretos (las claves llegan por env, no viven en el bundle), pero era superficie innecesaria. Fix: middleware `blockInternalBundles` (`src/server/httpHardening.ts`) → 404 para `*.cjs`/`*.map` antes del static, con test de regresión HTTP. |
+| H3 | Media | **Resuelto (hardening v2)** | La consola servida no definía cabeceras CSP. Fix: middleware `securityHeaders` (`src/server/httpHardening.ts`) en producción — CSP estricto calibrado a la UI real (scripts solo locales, Google Fonts permitidas, `blob:` para audio/descargas), más `X-Content-Type-Options`, `X-Frame-Options` y `Referrer-Policy`; sin dependencias nuevas (lockfile intacto). |
+| H4 | Alta para SaaS | **Resuelto tras la auditoría** | Sin rate limiting en `/api/**`: fuerza bruta contra `AGLAIA_API_KEY` y abuso de cuota de LLM. Fix: limitador de ventana fija propio (`src/server/rateLimit.ts`) — chat y speak 30/min, tools 60/min, misiones 20/min; 429 con segundos de reintento. Para SaaS multi-instancia, migrar el contador a almacén compartido (Redis). |
 
 ## 4. Decisiones de diseño consolidadas
 
@@ -59,8 +59,12 @@ integración con un `server.ts` **prístino** (0 líneas modificadas).
 
 ## 5. Siguientes pasos (v2 — ver `docs/ELECTRON-DESKTOP.md` §6)
 
-1. Rate limiting (`express-rate-limit`) — H4.
-2. CSP/Helmet en el server — H3.
-3. Exclusión de bundles/sourcemaps del static — H2.
-4. `electron-updater` contra GitHub Releases.
-5. Multiusuario + monetización (Mercado Pago/Stripe, proxy Pro) + onboarding de modelos por RAM.
+Estado al cierre del hardening v2:
+
+1. ~~Rate limiting~~ — H4: hecho (rate limiter propio, ver §3).
+2. ~~CSP/cabeceras en el server~~ — H3: hecho (`securityHeaders` en producción).
+3. ~~Exclusión de bundles/sourcemaps del static~~ — H2: hecho (`blockInternalBundles`).
+4. ~~`electron-updater` contra GitHub Releases~~ — hecho: cableado en `electron/main.ts`,
+   estrenado en v0.1.2 con banner de auto-update en la UI (v0.1.3).
+5. Rate limiting distribuido (Redis) para SaaS multi-instancia + `AGLAIA_TRUST_PROXY`.
+6. Multiusuario + monetización (Mercado Pago/Stripe, proxy Pro) + onboarding de modelos por RAM.
