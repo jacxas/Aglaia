@@ -13,6 +13,7 @@ import { GoogleGenAI } from "@google/genai";
 import { dbService } from "./src/db";
 import { createRateLimiter } from "./src/server/rateLimit";
 import { blockInternalBundles, securityHeaders } from "./src/server/httpHardening";
+import { ensureDbDir } from "./src/server/ensureDbDir";
 import {
   getSystemInfo,
   getEleganceWisdom,
@@ -79,6 +80,13 @@ import {
 } from "./src/desktopHandlers";
 
 dotenv.config();
+
+// La base SQLite abre de forma perezosa (primer getSqliteDb). Si AGLAIA_DB_DIR
+// apunta a un directorio que aún no existe (volumen nuevo en Docker), la
+// primera escritura fallaba con SQLITE_CANTOPEN — "unable to open database
+// file" — con arranque limpio y 500 crípticos después (smoke test 2026-12-23).
+// El directorio se garantiza aquí, antes de servir cualquier ruta.
+ensureDbDir();
 
 // Handlers reales de escritorio/terminal: opt-in vía AGLAIA_REAL_HANDLERS=1.
 // Fix 2026-12-20: antes se parcheaba una instancia DesktopAgent huérfana que
