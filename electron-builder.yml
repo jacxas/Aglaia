@@ -43,9 +43,12 @@ win:
       arch:
         - x64
 
+# oneClick (elección del Creador, v0.1.5): instalación de una sola pasada y
+# ACTUALIZACIONES 100% SILENCIOSAS (estilo VS Code): el auto-update corre el
+# instalador sin wizard ni preguntas — el banner de la UI avisa y al cerrar la
+# app ya queda actualizada. El asistido mostraba el wizard en cada update.
 nsis:
-  oneClick: false
-  allowToChangeInstallationDirectory: true
+  oneClick: true
   perMachine: false
   artifactName: Aglaia-Setup-${version}.${ext}
   deleteAppDataOnUninstall: false
