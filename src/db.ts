@@ -2,6 +2,11 @@ import path from 'path';
 import fs from 'fs';
 import os from 'os';
 import { DatabaseSync } from 'node:sqlite';
+import {
+  type AglaiaAppearance,
+  DEFAULT_APPEARANCE,
+  sanitizeAppearance,
+} from './appearance';
 
 const DATA_FILE = path.join(process.cwd(), 'aglaia_data.json');
 // AGLAIA_DB_DIR permite ubicar la base fuera del cwd (docker-compose monta un
@@ -602,6 +607,50 @@ function collectStorageStats(db: DatabaseSync): DatabaseStorageStats {
 }
 
 export const dbService = {
+  // --- SELF APPEARANCE (persistida en backup_metadata) ---
+  async getAppearance(): Promise<AglaiaAppearance> {
+    const db = getSqliteDb();
+    const raw = getMetaValue(db, 'aglaia_appearance');
+    if (!raw) return { ...DEFAULT_APPEARANCE };
+    try {
+      const parsed = JSON.parse(raw);
+      return sanitizeAppearance(parsed, DEFAULT_APPEARANCE, 'aglaia');
+    } catch {
+      return { ...DEFAULT_APPEARANCE };
+    }
+  },
+
+  async saveAppearance(
+    partial: Partial<AglaiaAppearance>,
+    updatedBy: 'aglaia' | 'user' = 'aglaia'
+  ): Promise<AglaiaAppearance> {
+    const db = getSqliteDb();
+    const current = await this.getAppearance();
+    const next = sanitizeAppearance(
+      {
+        ...current,
+        ...partial,
+        updatedBy,
+        updatedAt: new Date().toISOString(),
+      },
+      current,
+      updatedBy
+    );
+    setMetaValue(db, 'aglaia_appearance', JSON.stringify(next));
+    return next;
+  },
+
+  async resetAppearance(): Promise<AglaiaAppearance> {
+    const db = getSqliteDb();
+    const next: AglaiaAppearance = {
+      ...DEFAULT_APPEARANCE,
+      updatedAt: new Date().toISOString(),
+      updatedBy: 'user',
+    };
+    setMetaValue(db, 'aglaia_appearance', JSON.stringify(next));
+    return next;
+  },
+
   // --- MESSAGES ---
   async getMessages(): Promise<DBMessage[]> {
     const db = getSqliteDb();

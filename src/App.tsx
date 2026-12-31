@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import { BRAND } from './brand';
-import { Shield, Sparkles, Terminal as TerminalIcon, Share2, HelpCircle, Activity, Loader2, AlertTriangle, Database, Brain, CheckCircle, XCircle, Plus, Trash2, Edit, Save, FileText, FolderOpen, BookOpen, Download, BarChart3, Milestone, Search, X, Minimize2, Mic } from 'lucide-react';
+import { Shield, Sparkles, Terminal as TerminalIcon, Share2, HelpCircle, Activity, Loader2, AlertTriangle, Database, Brain, CheckCircle, XCircle, Plus, Trash2, Edit, Save, FileText, FolderOpen, BookOpen, Download, BarChart3, Milestone, Search, X, Minimize2, Mic, MessageSquare, Sun, Moon, ArrowUpRight } from 'lucide-react';
 import VisualOrbe, { OrbeMaterial } from './components/VisualOrbe';
-import InteractiveConsole from './components/InteractiveConsole';
+import InteractiveConsole, { DialogueAgentStep } from './components/InteractiveConsole';
 import TerminalSetup from './components/TerminalSetup';
 import IntegrationCard from './components/IntegrationCard';
 import RealKernelPanel from './components/RealKernelPanel';
@@ -16,7 +16,16 @@ import SqliteDatabaseHealth from './components/SqliteDatabaseHealth';
 import LocalEnginePanel from './components/LocalEnginePanel';
 import CreatorSeal from './components/CreatorSeal';
 import { AgentLog, GroundingSource, Integration, Message, Platform } from './types';
+import { type AccentPalette, type AglaiaAppearance, DEFAULT_APPEARANCE } from './appearance';
 import { analyzeAgentLogs, isRoutineHeartbeatLog } from './logAnalytics';
+
+const NAV_ACCENT_BORDER: Record<AccentPalette, { dark: string; light: string }> = {
+  gold: { dark: 'border-yellow-500 text-zinc-100', light: 'border-amber-700 text-zinc-900' },
+  slate: { dark: 'border-slate-400 text-zinc-100', light: 'border-slate-700 text-zinc-900' },
+  emerald: { dark: 'border-emerald-400 text-zinc-100', light: 'border-emerald-700 text-zinc-900' },
+  sapphire: { dark: 'border-sky-400 text-zinc-100', light: 'border-sky-700 text-zinc-900' },
+  pearl: { dark: 'border-stone-200 text-zinc-100', light: 'border-stone-700 text-zinc-900' },
+};
 
 export default function App() {
   const [isThinking, setIsThinking] = useState(false);
@@ -26,7 +35,37 @@ export default function App() {
   const [isGeneratingDiagnostics, setIsGeneratingDiagnostics] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [orbeMaterial, setOrbeMaterial] = useState<OrbeMaterial>('gold_liquid');
-  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'sanctuary' | 'timeline' | 'analytics' | 'engine'>('sanctuary');
+  const [appearance, setAppearance] = useState<AglaiaAppearance>(DEFAULT_APPEARANCE);
+  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'dialogue' | 'sanctuary' | 'timeline' | 'analytics' | 'engine'>('dialogue');
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
+
+  useEffect(() => {
+    fetch('/api/appearance')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: AglaiaAppearance | null) => {
+        if (data && data.orbShape && data.orbMaterial) {
+          setAppearance(data);
+          setOrbeMaterial(data.orbMaterial);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleResetAppearance = async () => {
+    try {
+      const res = await fetch('/api/appearance/reset', { method: 'POST' });
+      if (res.ok) {
+        const next: AglaiaAppearance = await res.json();
+        setAppearance(next);
+        setOrbeMaterial(next.orbMaterial);
+      }
+    } catch {
+      // ignore transient error
+    }
+  };
 
   // Auto-update (electron empaquetado): versión ya descargada por electron-updater,
   // lista para instalarse al cerrar la app. En navegador/dev queda en null (no-op).
@@ -48,6 +87,7 @@ export default function App() {
   const [scratchpads, setScratchpads] = useState<{ title: string; content: string; updated_at: string }[]>([]);
   const [agentLogs, setAgentLogs] = useState<AgentLog[]>([]);
   const [sqliteSectionTab, setSqliteSectionTab] = useState<'workspace' | 'health'>('workspace');
+  const [dbHealthAlertCount, setDbHealthAlertCount] = useState<number>(0);
   const [logViewMode, setLogViewMode] = useState<'verbose' | 'compact'>('verbose');
   const [isBackingUpDb, setIsBackingUpDb] = useState(false);
   const [backupFeedback, setBackupFeedback] = useState<{ status: 'success' | 'error'; text: string } | null>(null);
@@ -444,7 +484,13 @@ export default function App() {
     text: string,
     history: Message[],
     enableGoogleSearch = true
-  ): Promise<{ text: string; sources?: GroundingSource[]; searchQueries?: string[] }> => {
+  ): Promise<{
+    text: string;
+    sources?: GroundingSource[];
+    searchQueries?: string[];
+    agentSteps?: DialogueAgentStep[];
+    appearance?: AglaiaAppearance;
+  }> => {
     setIsThinking(true);
     setOrbeMood('focused');
     setActiveAgentSteps([]);
@@ -470,8 +516,15 @@ export default function App() {
       const data = await response.json();
       
       // Save active reasoning steps if any were executed
-      if (data.agentSteps) {
-        setActiveAgentSteps(data.agentSteps);
+      const steps: DialogueAgentStep[] = Array.isArray(data.agentSteps) ? data.agentSteps : [];
+      if (steps.length > 0) {
+        setActiveAgentSteps(steps);
+      }
+
+      // Sync self-selected appearance immediately if returned
+      if (data.appearance && data.appearance.orbShape && data.appearance.orbMaterial) {
+        setAppearance(data.appearance);
+        setOrbeMaterial(data.appearance.orbMaterial);
       }
 
       // Proactively sync database states
@@ -483,6 +536,8 @@ export default function App() {
         text: data.text || 'Aglaia no retornó contenido.',
         sources: Array.isArray(data.sources) ? data.sources : [],
         searchQueries: Array.isArray(data.searchQueries) ? data.searchQueries : [],
+        agentSteps: steps,
+        appearance: data.appearance,
       };
     } catch (err) {
       setIsThinking(false);
@@ -492,13 +547,13 @@ export default function App() {
   };
 
   // Server-side Text-To-Speech Generation
-  const handleSpeakText = async (text: string): Promise<string> => {
+  const handleSpeakText = async (text: string, voice = 'Kore'): Promise<string> => {
     setIsSpeaking(true);
     try {
       const response = await fetch('/api/speak', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, voice }),
       });
 
       if (!response.ok) {
@@ -651,144 +706,105 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
   };
 
   return (
-    <div className={`min-h-screen transition-colors duration-350 font-sans ${theme === 'light' ? 'bg-zinc-100 text-zinc-900 selection:bg-yellow-500/25 selection:text-zinc-950' : 'bg-slate-950 text-slate-100 selection:bg-yellow-500/20 selection:text-yellow-200'}`}>
-      
-      {/* Decorative Top Marine Wave Accent */}
-      <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-yellow-700 via-yellow-500 to-amber-500 shadow-lg shadow-yellow-500/5" />
-
+    <div className={`min-h-screen transition-colors duration-200 font-sans ${theme === 'light' ? 'bg-zinc-100 text-zinc-900 selection:bg-yellow-500/25 selection:text-zinc-950' : 'bg-[#070709] text-zinc-100 selection:bg-yellow-500/20 selection:text-yellow-200'}`}>
       {/* Auto-update: aviso de actualización descargada (solo escritorio empaquetado) */}
       {updateReadyVersion !== null && (
-        <div className="sticky top-0 z-40 px-4 py-2.5 text-center text-sm font-medium text-white bg-emerald-600/90 backdrop-blur-sm shadow-lg shadow-emerald-900/20">
-          ⬇️ Actualización {updateReadyVersion ? `v${updateReadyVersion} ` : ''}descargada — se instalará automáticamente al cerrar la app.
+        <div className="sticky top-0 z-40 px-4 py-2 text-center text-xs font-medium text-white bg-emerald-700">
+          Actualización {updateReadyVersion ? `v${updateReadyVersion} ` : ''}descargada — se instalará al cerrar la app.
         </div>
       )}
 
-      {/* Hero Header Section - Updated to match Geometric Balance Theme */}
-      <header className={`pt-10 pb-6 px-4 max-w-7xl mx-auto border-b relative flex flex-col lg:flex-row items-center justify-between gap-6 transition-colors duration-350 ${theme === 'light' ? 'border-zinc-300' : 'border-yellow-900/30'}`}>
-        <div className="flex items-center space-x-4">
-          <div className="w-12 h-12 bg-yellow-700 rounded-lg flex items-center justify-center text-3xl shadow-lg ring-1 ring-yellow-500/30">
-            ⚜️
-          </div>
-          <div>
-            <h1 className={`text-2xl md:text-3xl font-display font-bold tracking-tight leading-none uppercase ${theme === 'light' ? 'text-zinc-900' : 'text-white'}`}>
-              Santuario {BRAND.name} {appVersion && <span className="text-yellow-600">v{appVersion}</span>}
-            </h1>
-            <p className={`text-[10px] font-mono uppercase tracking-widest mt-1.5 ${theme === 'light' ? 'text-zinc-500' : 'text-yellow-650/70'}`}>Hermético • Soberano • Exclusivo</p>
-          </div>
-        </div>
-
-        <div className="flex flex-col md:flex-row items-center gap-6">
-          {/* Custom Theme Switcher Toggle */}
+      {/* Clean Single-Row Top Bar (3-zone contract) */}
+      <header className={`sticky top-0 z-30 border-b backdrop-blur-md transition-colors ${theme === 'light' ? 'bg-white/90 border-zinc-200' : 'bg-[#070709]/90 border-zinc-800/80'}`}>
+        <div className="max-w-7xl mx-auto px-4 md:px-6 h-16 flex items-center justify-between gap-4 md:gap-8">
+          {/* Zone 1: Brand wordmark */}
           <button
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl border font-mono text-xs uppercase tracking-wider transition-all duration-200 cursor-pointer ${
-              theme === 'light'
-                ? 'bg-white hover:bg-zinc-50 text-zinc-900 border-zinc-300 shadow-sm hover:border-zinc-400'
-                : 'bg-zinc-950 hover:bg-zinc-900 text-yellow-500 border-yellow-950/20 hover:text-yellow-450'
-            }`}
-            title="Switch Dashboard Colors"
+            type="button"
+            onClick={() => setActiveWorkspaceTab('dialogue')}
+            className={`font-title text-lg font-semibold tracking-[0.14em] whitespace-nowrap shrink-0 cursor-pointer transition-opacity hover:opacity-80 ${theme === 'light' ? 'text-zinc-900' : 'text-zinc-100'}`}
           >
-            {theme === 'light' ? '☀️ ALTA GAMA CLARA' : '🌌 OBSIDIANA DORADA'}
+            {BRAND.name}
           </button>
 
-          {/* Sello del Creador: reconocimiento de identidad ante Aglaia */}
-          <CreatorSeal theme={theme} />
+          {/* Zone 2: Concise single-line navigation */}
+          <nav className="flex items-center gap-1 sm:gap-5 overflow-x-auto min-w-0 text-xs sm:text-sm font-medium" aria-label="Navegación principal">
+            {([
+              ['dialogue', 'Diálogo'],
+              ['sanctuary', 'Consola'],
+              ['timeline', 'Timeline'],
+              ['analytics', 'Analítica'],
+              ['engine', 'Motor Local'],
+            ] as const).map(([tabId, label]) => {
+              const activeCls =
+                theme === 'light'
+                  ? NAV_ACCENT_BORDER[appearance.accentPalette].light
+                  : NAV_ACCENT_BORDER[appearance.accentPalette].dark;
+              return (
+                <button
+                  key={tabId}
+                  type="button"
+                  onClick={() => setActiveWorkspaceTab(tabId)}
+                  className={`px-2 py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors border-b-2 ${
+                    activeWorkspaceTab === tabId
+                      ? activeCls
+                      : theme === 'light'
+                      ? 'border-transparent text-zinc-500 hover:text-zinc-900'
+                      : 'border-transparent text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </nav>
 
-          <div className="flex space-x-6">
-            <div className="text-right font-mono">
-              <p className={`text-[10px] uppercase tracking-wider ${theme === 'light' ? 'text-zinc-450' : 'text-yellow-650/40'}`}>Estatus de Privacidad</p>
-              <p className="text-xs text-yellow-600 dark:text-yellow-500 font-bold flex items-center gap-1.5 justify-end mt-1">
-                <span className="w-2 h-2 rounded-full bg-yellow-500 animate-pulse inline-block" />
-                100% HERMÉTICO
-              </p>
-            </div>
-            <div className={`text-right border-l pl-6 font-mono ${theme === 'light' ? 'border-zinc-300' : 'border-yellow-950/20'}`}>
-              <p className={`text-[10px] uppercase tracking-wider ${theme === 'light' ? 'text-zinc-450' : 'text-yellow-650/40'}`}>Latencia del Motor</p>
-              <p className={`text-xs font-bold mt-1 ${theme === 'light' ? 'text-zinc-950' : 'text-white'}`}>12ms (Local)</p>
-            </div>
+          {/* Zone 3: Theme + Creator Seal */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              className={`p-2 rounded-lg border transition-colors cursor-pointer ${
+                theme === 'light'
+                  ? 'bg-white hover:bg-zinc-50 text-zinc-700 border-zinc-200'
+                  : 'bg-zinc-900/70 hover:bg-zinc-800 text-zinc-300 border-zinc-800'
+              }`}
+              title={theme === 'light' ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
+              aria-label={theme === 'light' ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
+            >
+              {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
+            </button>
+
+            <CreatorSeal theme={theme} />
           </div>
         </div>
       </header>
 
-      {/* Mini App Banner & Workspace Navigation */}
-      <div className={`py-4 px-4 max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4 border-b ${theme === 'light' ? 'border-zinc-300 bg-white/30 text-zinc-800' : 'border-yellow-950/10 text-slate-100'}`}>
-        <div className={`inline-flex items-center gap-1 p-1 rounded-xl border ${theme === 'light' ? 'bg-zinc-200/70 border-zinc-300' : 'bg-zinc-900/90 border-zinc-800'}`}>
-          <button
-            onClick={() => setActiveWorkspaceTab('sanctuary')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-              activeWorkspaceTab === 'sanctuary'
-                ? theme === 'light'
-                  ? 'bg-white text-zinc-900 shadow-sm'
-                  : 'bg-zinc-800 text-yellow-400'
-                : theme === 'light'
-                ? 'text-zinc-600 hover:text-zinc-900'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Shield size={13} />
-            Santuario & Consola
-          </button>
-          <button
-            onClick={() => setActiveWorkspaceTab('timeline')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-              activeWorkspaceTab === 'timeline'
-                ? theme === 'light'
-                  ? 'bg-white text-zinc-900 shadow-sm'
-                  : 'bg-zinc-800 text-yellow-400'
-                : theme === 'light'
-                ? 'text-zinc-600 hover:text-zinc-900'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Milestone size={13} />
-            Execution Timeline
-            <span className="font-mono tabular-nums text-[11px] opacity-75">({agentLogs.length})</span>
-          </button>
-          <button
-            onClick={() => setActiveWorkspaceTab('analytics')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-              activeWorkspaceTab === 'analytics'
-                ? theme === 'light'
-                  ? 'bg-white text-zinc-900 shadow-sm'
-                  : 'bg-zinc-800 text-yellow-400'
-                : theme === 'light'
-                ? 'text-zinc-600 hover:text-zinc-900'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <BarChart3 size={13} />
-            Analytics Dashboard
-            <span className="font-mono tabular-nums text-[11px] opacity-75">({agentLogs.length})</span>
-          </button>
-          <button
-            onClick={() => setActiveWorkspaceTab('engine')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-              activeWorkspaceTab === 'engine'
-                ? theme === 'light'
-                  ? 'bg-white text-zinc-900 shadow-sm'
-                  : 'bg-zinc-800 text-yellow-400'
-                : theme === 'light'
-                ? 'text-zinc-600 hover:text-zinc-900'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Mic size={13} />
-            Motor Local
-          </button>
-        </div>
-
-        <p className={`text-xs text-center md:text-right max-w-xl font-sans ${theme === 'light' ? 'text-zinc-650' : 'text-slate-400'}`}>
-          Opere el Oráculo de Aglaia localmente en su hardware. Sincronización soberana y analítica de ejecución en tiempo real.
-        </p>
-      </div>
-
-      {activeWorkspaceTab === 'timeline' ? (
+      {activeWorkspaceTab === 'dialogue' ? (
+        <InteractiveConsole
+          messages={messages}
+          setMessages={setMessages}
+          onSpeakText={handleSpeakText}
+          onSendMessage={handleSendMessage}
+          theme={theme}
+          isThinking={isThinking}
+          isSpeaking={isSpeaking}
+          orbeMood={orbeMood}
+          orbeMaterial={orbeMaterial}
+          appearance={appearance}
+          scratchpads={scratchpads}
+          activeAgentSteps={activeAgentSteps}
+          onSaveNote={handleSaveScratchpad}
+          onClearChat={handleClearChat}
+          onResetAppearance={handleResetAppearance}
+          onOpenWorkspace={() => setActiveWorkspaceTab('sanctuary')}
+        />
+      ) : activeWorkspaceTab === 'timeline' ? (
         <AgentLogTimeline
           logs={agentLogs}
           theme={theme}
           onRefreshLogs={fetchAgentLogs}
           onSeedSampleLogs={handleSeedSampleLogs}
-          onNavigateToConsole={() => setActiveWorkspaceTab('sanctuary')}
+          onNavigateToConsole={() => setActiveWorkspaceTab('dialogue')}
         />
       ) : activeWorkspaceTab === 'analytics' ? (
         <AgentAnalyticsDashboard
@@ -797,35 +813,29 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
           onRefreshLogs={fetchAgentLogs}
           onClearLogs={handleClearAgentLogs}
           onSeedSampleLogs={handleSeedSampleLogs}
-          onNavigateToConsole={() => setActiveWorkspaceTab('sanctuary')}
+          onNavigateToConsole={() => setActiveWorkspaceTab('dialogue')}
         />
       ) : activeWorkspaceTab === 'engine' ? (
         <LocalEnginePanel theme={theme} />
       ) : (
-      /* Main Grid Dashboard */
+      /* Main Grid Dashboard: Consola, Kernel, SQLite y Notas */
       <main className="max-w-7xl mx-auto p-4 md:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
         
-        {/* Left Column: Visual Assistant, Hardware telemetry node, Live Console */}
-        <div className="lg:col-span-5 space-y-8 flex flex-col">
+        {/* Left Column: Visual Assistant, Hardware telemetry node, shortcut to Dialogue */}
+        <div className="lg:col-span-5 space-y-6 flex flex-col">
           
           {/* Animated physical orbe console */}
-          <div className={`transition-all duration-350 border-2 rounded-2xl p-5 flex flex-col justify-center items-center shadow-lg relative overflow-hidden group ${theme === 'light' ? 'bg-white border-zinc-200' : 'bg-zinc-950 border-yellow-900/35'}`}>
-            <VisualOrbe isThinking={isThinking} isSpeaking={isSpeaking} mood={orbeMood} material={orbeMaterial} />
+          <div className={`transition-colors border rounded-2xl p-5 flex flex-col justify-center items-center relative overflow-hidden ${theme === 'light' ? 'bg-white border-zinc-200' : 'bg-[#0c0c0e] border-zinc-800'}`}>
+            <VisualOrbe isThinking={isThinking} isSpeaking={isSpeaking} mood={orbeMood} material={orbeMaterial} shape={appearance.orbShape} />
             
-            <div className="text-center mt-4 space-y-1 z-10 font-sans">
-              <span className="font-mono text-[10px] text-yellow-600 uppercase font-bold tracking-widest block">
-                Estado del Oráculo
-              </span>
-              <h3 className={`font-semibold font-display tracking-wide text-lg text-yellow-600 dark:text-yellow-500`}>
-                {isThinking ? 'Aglaia canalizando sabiduría...' : isSpeaking ? 'Aglaia modulando voz celestial...' : 'Aglaia en reposo majestuoso'}
+            <div className="text-center mt-3 space-y-1 z-10 font-sans">
+              <h3 className={`font-semibold font-display tracking-wide text-xl ${theme === 'light' ? 'text-zinc-900' : 'text-zinc-100'}`}>
+                {isThinking ? 'Procesando consulta...' : isSpeaking ? 'Reproduciendo voz...' : `Aglaia ${appVersion ? `v${appVersion}` : ''}`}
               </h3>
-              <p className={`text-xs ${theme === 'light' ? 'text-zinc-650' : 'text-yellow-750/70'}`}>
-                {isThinking ? 'Canalizando telemetría intelectual mediante Gemini' : isSpeaking ? 'Sintetizando tonos oraculares de Kore' : 'Custodiando el templo local. Formule su consulta abajo.'}
+              <p className={`text-xs ${theme === 'light' ? 'text-zinc-500' : 'text-zinc-400'}`}>
+                Consola de kernel, SQLite y herramientas locales
               </p>
             </div>
-
-            {/* Simulated Water Bubbles or Waves */}
-            <div className={`absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-r ${theme === 'light' ? 'from-yellow-500/10 via-zinc-200 to-yellow-500/10' : 'from-yellow-500/20 via-yellow-500/5 to-yellow-500/20'}`} />
           </div>
 
           <ServerMetricsCard
@@ -835,15 +845,24 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
             isGeneratingDiagnostics={isGeneratingDiagnostics}
             onGenerateDiagnostics={handleGenerateDiagnostics}
           />
-          {/* Interactive Chat Console */}
-          <div className="flex-1">
-            <InteractiveConsole
-              messages={messages}
-              setMessages={setMessages}
-              onSpeakText={handleSpeakText}
-              onSendMessage={handleSendMessage}
-              theme={theme}
-            />
+
+          <div className={`border rounded-2xl p-5 space-y-3 ${theme === 'light' ? 'bg-white border-zinc-200' : 'bg-[#0c0c0e] border-zinc-800'}`}>
+            <div className="flex items-center gap-2">
+              <MessageSquare size={16} className="text-amber-600 dark:text-yellow-400" />
+              <h3 className="text-sm font-semibold">Estudio de Diálogo</h3>
+            </div>
+            <p className={`text-xs leading-relaxed ${theme === 'light' ? 'text-zinc-600' : 'text-zinc-400'}`}>
+              El chat principal vive en la pestaña <span className="font-medium">Diálogo</span> con
+              lectura editorial, búsqueda en vivo, comandos rápidos y trazabilidad de cada paso.
+            </p>
+            <button
+              type="button"
+              onClick={() => setActiveWorkspaceTab('dialogue')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-yellow-600 hover:bg-yellow-500 text-zinc-950 text-xs font-semibold cursor-pointer transition-colors"
+            >
+              <span>Ir a Diálogo</span>
+              <ArrowUpRight size={14} />
+            </button>
           </div>
 
         </div>
@@ -942,18 +961,31 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
                 role="tab"
                 aria-selected={sqliteSectionTab === 'health'}
                 onClick={() => setSqliteSectionTab('health')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                  sqliteSectionTab === 'health'
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 border ${
+                  dbHealthAlertCount > 0
+                    ? sqliteSectionTab === 'health'
+                      ? theme === 'light'
+                        ? 'bg-rose-50 border-rose-500 text-rose-700 shadow-sm'
+                        : 'bg-rose-950/40 border-rose-500 text-rose-300'
+                      : theme === 'light'
+                      ? 'bg-rose-50/70 border-rose-400 text-rose-700 hover:bg-rose-100'
+                      : 'bg-rose-950/25 border-rose-500/80 text-rose-300 hover:bg-rose-950/40'
+                    : sqliteSectionTab === 'health'
                     ? theme === 'light'
-                      ? 'bg-white text-zinc-900 shadow-sm'
-                      : 'bg-slate-800 text-orange-400'
+                      ? 'bg-white border-transparent text-zinc-900 shadow-sm'
+                      : 'bg-slate-800 border-transparent text-orange-400'
                     : theme === 'light'
-                    ? 'text-zinc-600 hover:text-zinc-900'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'border-transparent text-zinc-600 hover:text-zinc-900'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <Activity size={13} />
+                {dbHealthAlertCount > 0 ? <AlertTriangle size={13} /> : <Activity size={13} />}
                 Database Health
+                {dbHealthAlertCount > 0 && (
+                  <span className="font-mono tabular-nums text-[11px] font-semibold">
+                    ({dbHealthAlertCount} {dbHealthAlertCount === 1 ? 'alert' : 'alerts'})
+                  </span>
+                )}
               </button>
             </div>
 
@@ -990,6 +1022,7 @@ Format the report beautifully with cool monospace bullets, elegant symbols, and 
               <SqliteDatabaseHealth
                 theme={theme}
                 refreshTrigger={agentLogs.length + scratchpads.length}
+                onAlertStatusChange={setDbHealthAlertCount}
                 onAfterCompact={async () => {
                   await fetchAgentLogs();
                   await fetchDatabaseStats();

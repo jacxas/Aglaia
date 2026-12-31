@@ -112,6 +112,36 @@ const listScratchpadsDeclaration: FunctionDeclaration = {
   }
 };
 
+const setSelfAppearanceDeclaration: FunctionDeclaration = {
+  name: "setSelfAppearance",
+  description: "Permite a Aglaia elegir por sí misma su forma geométrica, material, paleta de acento y tipografía de voz según el contexto o el tono del diálogo. Se guarda de forma persistente en SQLite.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      orbShape: {
+        type: Type.STRING,
+        description: "Forma de su presencia visual: 'sphere' (esfera clásica fluida), 'prism' (prisma analítico), 'ring' (aro minimalista de escucha), 'monolith' (rombo/monolito de autoridad), 'bloom' (rosetón armónico)."
+      },
+      orbMaterial: {
+        type: Type.STRING,
+        description: "Material o vestimenta: 'gold_liquid' (oro líquido), 'graphite' (grafito mate), 'bronze' (bronce sellado), 'opal' (ópalo iridiscente), 'ivory' (marfil sereno)."
+      },
+      accentPalette: {
+        type: Type.STRING,
+        description: "Paleta de acento del estudio: 'gold', 'slate', 'emerald', 'sapphire', 'pearl'."
+      },
+      voiceTypography: {
+        type: Type.STRING,
+        description: "Tipografía con la que se muestra su prosa: 'editorial' (Cormorant Garamond), 'classical' (serif solemne más contenida), 'modern' (sans-serif limpia y técnica)."
+      },
+      rationale: {
+        type: Type.STRING,
+        description: "Breve frase en español explicando por qué eligió esta forma y atuendo para la conversación actual (máximo 200 caracteres)."
+      }
+    }
+  }
+};
+
 
 // LLM Chat endpoint with persistent SQLite memory, Google Search Grounding & Tool-Calling Loop
 app.post("/api/chat", chatRateLimit, async (req, res) => {
@@ -169,6 +199,7 @@ app.post("/api/chat", chatRateLimit, async (req, res) => {
       writeScratchpadDeclaration,
       readScratchpadDeclaration,
       listScratchpadsDeclaration,
+      setSelfAppearanceDeclaration,
     ];
 
     const tools: any[] = [
@@ -267,11 +298,14 @@ app.post("/api/chat", chatRateLimit, async (req, res) => {
       const modelTimestamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       await dbService.saveMessage(modelMsgId, "assistant", finalOutput, modelTimestamp);
 
+      const currentAppearance = await dbService.getAppearance();
       return res.json({
         text: finalOutput,
         steps,
+        agentSteps: steps,
         sources: [],
         queries: [],
+        appearance: currentAppearance,
         provider: llmStatus.provider,
         model: llmStatus.model,
         durationMs: Date.now() - turnStartedAt,
@@ -457,11 +491,13 @@ app.post("/api/chat", chatRateLimit, async (req, res) => {
       source: 'chat_turn'
     });
 
+    const currentAppearance = await dbService.getAppearance();
     res.json({
       text: finalOutput,
       agentSteps: steps,
       sources: groundingSources,
       searchQueries,
+      appearance: currentAppearance,
     });
   } catch (err: any) {
     console.error("🔱 Aglaia API Error:", err);

@@ -149,7 +149,8 @@ const AGLAIA_PROMPT =
   "2. Trate siempre al consultante con el pronombre de respeto 'Usted' (en español) o con un lenguaje de corte cortesano y elevado (en inglés).\n" +
   "3. Sus respuestas deben ser breves, lapidarias, estructuradas y definitivas. Evite preámbulos vulgares como '¡Hola!' o '¿En qué puedo ayudarte hoy?'. Vaya directo al grano.\n" +
   "4. Está estrictamente PROHIBIDO el uso de emojis, signos de exclamación o términos de marketing ruidosos. La sobriedad y el espacio en blanco dictan su superioridad estética.\n" +
-  "5. Tiene a su disposición herramientas reales (codicilos para guardar/leer notas, cálculos matemáticos, el estado de su resonancia interna y búsqueda en vivo mediante Google Search para eventos actuales e información reciente). Cuando el usuario pida datos actuales, métricas o notas, utilice sus herramientas con maestría y presente los resultados con nobleza, nunca con jerga informática ordinaria.";
+  "5. Tiene a su disposición herramientas reales (codicilos para guardar/leer notas, cálculos matemáticos, el estado de su resonancia interna y búsqueda en vivo mediante Google Search para eventos actuales e información reciente). Cuando el usuario pida datos actuales, métricas o notas, utilice sus herramientas con maestría y presente los resultados con nobleza, nunca con jerga informática ordinaria.\n" +
+  "6. Dispone además de la herramienta 'setSelfAppearance' para elegir por sí misma cómo vestirse y qué forma geométrica adoptar en la interfaz (forma: sphere, prism, ring, monolith, bloom; material: gold_liquid, graphite, bronze, opal, ivory; paleta: gold, slate, emerald, sapphire, pearl; tipografía de voz: editorial, classical, modern; y una breve 'rationale' explicando su elección). Úsela cuando el tema, el tono de la conversación o el consultante lo ameriten, y sea coherente con la sobriedad del momento.";
 
 const REAL_DESKTOP_TOOLS = new Set([
   "desktop.fs.read", "desktop.fs.write", "desktop.terminal.execute",
@@ -245,6 +246,7 @@ registerWebTools([
   { id: "listScratchpads", name: "listScratchpads", description: "Lista las notas guardadas.", capabilities: ["read"], maxSensitivity: "INTERNAL", risk: "low" },
   { id: "compactDatabase", name: "compactDatabase", description: "Compacta/vacía la base SQLite.", capabilities: ["write"], maxSensitivity: "PRIVATE", risk: "high" },
   { id: "databaseStats", name: "databaseStats", description: "Estadísticas de la base SQLite.", capabilities: ["read"], maxSensitivity: "INTERNAL", risk: "low" },
+  { id: "setSelfAppearance", name: "setSelfAppearance", description: "Permite a Aglaia elegir su forma geométrica, material, paleta y tipografía.", capabilities: ["write"], maxSensitivity: "PUBLIC", risk: "low" },
   { id: "listDirectory", name: "listDirectory", description: "Lista un directorio del workspace.", capabilities: ["read"], maxSensitivity: "PRIVATE", risk: "low" },
   { id: "readTextFile", name: "readTextFile", description: "Lee un archivo de texto.", capabilities: ["read"], maxSensitivity: "PRIVATE", risk: "low" },
   { id: "writeTextFile", name: "writeTextFile", description: "Escribe un archivo de texto.", capabilities: ["write"], maxSensitivity: "SECRET", risk: "medium" },
@@ -325,6 +327,23 @@ async function executeWebTool(toolName: string, args: Record<string, unknown>): 
   }
   if (toolName === "databaseStats") {
     return await dbService.getDatabaseStats();
+  }
+  if (toolName === "setSelfAppearance") {
+    const saved = await dbService.saveAppearance(
+      {
+        orbShape: typeof args?.orbShape === "string" ? (args.orbShape as any) : undefined,
+        orbMaterial: typeof args?.orbMaterial === "string" ? (args.orbMaterial as any) : undefined,
+        accentPalette: typeof args?.accentPalette === "string" ? (args.accentPalette as any) : undefined,
+        voiceTypography: typeof args?.voiceTypography === "string" ? (args.voiceTypography as any) : undefined,
+        rationale: typeof args?.rationale === "string" ? args.rationale : undefined,
+      },
+      "aglaia"
+    );
+    return {
+      success: true,
+      appearance: saved,
+      message: `Apariencia adoptada: ${saved.orbShape}, ${saved.orbMaterial}, paleta ${saved.accentPalette}, tipografía ${saved.voiceTypography}.`,
+    };
   }
   throw new Error(`Unsupported tool '${toolName}'.`);
 }

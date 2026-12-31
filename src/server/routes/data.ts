@@ -7,6 +7,41 @@ import { dbService } from "../../db";
 import { analyzeAgentLogs } from "../../logAnalytics";
 
 export function registerDataRoutes(app: express.Express): void {
+// Get current self-selected appearance
+app.get("/api/appearance", async (_req, res) => {
+  try {
+    const appearance = await dbService.getAppearance();
+    res.json(appearance);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Update appearance manually (from UI) or programmatically
+app.post("/api/appearance", async (req, res) => {
+  try {
+    const updated = await dbService.saveAppearance(req.body || {}, 'user');
+    await dbService.addAgentLog(
+      'info',
+      `Apariencia actualizada: ${updated.orbShape} / ${updated.orbMaterial} / ${updated.accentPalette} / ${updated.voiceTypography}`,
+      { toolName: 'setSelfAppearance', status: 'success', context: 'local', source: 'appearance' }
+    );
+    res.json(updated);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Reset appearance to defaults
+app.post("/api/appearance/reset", async (_req, res) => {
+  try {
+    const reset = await dbService.resetAppearance();
+    res.json(reset);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Get persistent message history
 app.get("/api/messages", async (req, res) => {
   try {
